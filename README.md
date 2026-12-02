@@ -246,31 +246,53 @@ make logs-configure
 
 ### MLflow tracing
 
-After installing the quick start from this chart, enable MLflow on that Helm
-release:
+Enable the bundled MLflow server when installing the quick start.
+
+```bash
+make install HELM_ARGS='--set mlflow.deploy=true'
+```
+
+To enable it on an existing release, use Helm 3.14 or later to carry forward
+the release's configuration and pick up the chart's MLflow defaults.
 
 ```bash
 NS=atryum-quickstart
-helm upgrade quickstart ./chart -n "$NS" --reuse-values --set mlflow.deploy=true
+helm upgrade quickstart ./chart -n "$NS" --reset-then-reuse-values \
+  --set mlflow.deploy=true --set-string atryum.image.tag=0.10.0
+```
+
+Run the Treasury demo from the [walkthrough](#walkthrough), then open the
+MLflow UI.
+
+```bash
+NS=atryum-quickstart
 oc rollout status -n "$NS" deployment/quickstart-mlflow
 oc port-forward -n "$NS" svc/quickstart-mlflow 5000:5000
 ```
 
-Open `http://localhost:5000` and look for Atryum invocation and judge spans
-in the Default experiment. After running a demo, inspect the invocation span
-for `atryum.disposition`. The chart disables capture of judge prompt and
-completion text. The demo agents' own model calls require separate client
-instrumentation.
+At `http://localhost:5000`, open the Default experiment's **Traces** tab.
+Inspect an `atryum.invocation` span for `atryum.tool` and
+`atryum.disposition`. For a tool evaluated by the judge, the trace also
+contains an `atryum.ai_evaluation` span. The chart disables capture of judge
+prompt and completion text. The demo agents' own model calls require
+separate client instrumentation.
 
-The chart's MLflow service is private and stores traces in SQLite on a
-persistent volume. To export to an existing [MLflow OTLP endpoint](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/ingest/),
-set `mlflow.tracesEndpoint` to its full `/v1/traces` URL and pass
-`mlflow.experimentId` in place of `mlflow.deploy=true`. The receiver must be
-reachable from the Atryum pod and accept its requests.
+The bundled service is private and stores traces in SQLite on an MLflow PVC.
+Set `mlflow.storageClassName` to override the storage class. Otherwise it uses
+the PostgreSQL storage class if set or the cluster default. The installer
+needs permission to manage NetworkPolicies in the project. Keep passing
+`--set mlflow.deploy=true` in `HELM_ARGS` when re-running `make install`.
+Disabling the bundled receiver or uninstalling the release removes its PVC.
+
+To use an existing receiver, leave `mlflow.deploy=false` and set
+`mlflow.tracesEndpoint` to the full HTTP(S) URL ending in `/v1/traces`.
+Set `mlflow.experimentId` to the ID of an existing experiment. The Atryum pod
+must be able to reach the receiver and send it OTLP/HTTP requests.
+[MLflow OTLP setup](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/ingest/)
 
 ### Delete
 
-1. Uninstall the Helm release (keeps the namespace and the PostgreSQL PVC):
+1. Uninstall the Helm release and its resources, leaving the project:
 ```bash
 make uninstall
 ```

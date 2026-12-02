@@ -1,3 +1,9 @@
+{{- if and .Values.mlflow.deploy .Values.mlflow.tracesEndpoint }}
+{{- fail "Use either mlflow.deploy or mlflow.tracesEndpoint" }}
+{{- end }}
+{{- if and .Values.mlflow.tracesEndpoint (not (regexMatch "^https?://[^/?#[:space:]]+(/[^?#[:space:]]*)?/v1/traces$" .Values.mlflow.tracesEndpoint)) }}
+{{- fail "mlflow.tracesEndpoint must be a full HTTP(S) URL ending in /v1/traces" }}
+{{- end }}
 apiVersion: v1
 kind: Secret
 metadata:

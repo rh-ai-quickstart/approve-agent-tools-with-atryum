@@ -34,7 +34,7 @@ endef
 # Recursive (=), NOT :=, so CLUSTER_DOMAIN's oc call only runs when a target
 # actually expands these.
 HELM_MODEL_SETS = \
-	--set-string model.api_key="$${MODEL_API_KEY}" \
+	--set-file model.api_key=<(printf '%s' "$${MODEL_API_KEY}") \
 	--set-string model.name="$${MODEL_NAME:-gpt-4o}" \
 	--set-string model.endpoint="$${MODEL_ENDPOINT}"
 
@@ -102,7 +102,7 @@ configure: env-verify ## Re-run the configuration Job (re-seeds agents, charters
 		$(HELM_MODEL_SETS))
 	@$(MAKE) logs-configure
 
-wait: ## Wait for Atryum, the demo, and the optional MCP Gateway
+wait: ## Wait for Atryum, the demo, and any enabled MCP Gateway and MLflow deployments
 	@oc rollout status deploy/$(RELEASE)-atryum -n "$(NAMESPACE)"
 	@oc rollout status deploy/$(RELEASE)-demos -n "$(NAMESPACE)" 2>/dev/null || true
 	@oc wait --for=condition=complete job/$(RELEASE)-configure -n "$(NAMESPACE)" --timeout=600s 2>/dev/null || true
@@ -115,6 +115,8 @@ wait: ## Wait for Atryum, the demo, and the optional MCP Gateway
 			oc wait -n "$(NAMESPACE)" --for=condition=Ready mcpsr -l app.kubernetes.io/instance=$(RELEASE) --timeout=180s && \
 			oc rollout status -n "$(NAMESPACE)" deployment/mcp-gateway --timeout=180s; \
 		fi
+	@mlflow=$$(oc get deployment "$(RELEASE)-mlflow" -n "$(NAMESPACE)" --ignore-not-found -o name) && \
+		if [[ -n "$$mlflow" ]]; then oc rollout status "$$mlflow" -n "$(NAMESPACE)" --timeout=300s; fi
 
 ##@ Operate
 
@@ -143,7 +145,7 @@ template: env-check ## Render the chart locally for inspection
 
 ##@ Uninstall
 
-uninstall: ## Remove the Helm release (keeps the namespace and PVC)
+uninstall: ## Remove the Helm release and its resources, leaving the namespace
 	@helm uninstall "$(RELEASE)" --namespace "$(NAMESPACE)"
 
 cleanup-namespace: ## Delete the entire namespace (removes ALL data)
