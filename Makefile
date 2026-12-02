@@ -7,9 +7,10 @@ SHELL := /bin/bash
 CHART_DIR ?= ./chart
 RELEASE   ?= quickstart
 NAMESPACE ?= atryum-quickstart
+HELM_ARGS ?=
 
 ATRYUM_IMAGE ?= validmind/atryum
-ATRYUM_TAG   ?= latest
+ATRYUM_TAG   ?= 0.10.0
 DEMO_IMAGE   ?= validmind/atryum-finance-demo
 DEMO_TAG     ?= latest
 
@@ -33,7 +34,7 @@ endef
 # Recursive (=), NOT :=, so CLUSTER_DOMAIN's oc call only runs when a target
 # actually expands these.
 HELM_MODEL_SETS = \
-	--set-string model.api_key="$${MODEL_API_KEY}" \
+	--set-file model.api_key=<(printf '%s' "$${MODEL_API_KEY}") \
 	--set-string model.name="$${MODEL_NAME:-gpt-4o}" \
 	--set-string model.endpoint="$${MODEL_ENDPOINT}"
 
@@ -90,7 +91,7 @@ install: env-verify namespace ## Install Atryum + demo and seed agents, charters
 	@$(call with_env,helm upgrade --install "$(RELEASE)" "$(CHART_DIR)" \
 		--namespace "$(NAMESPACE)" \
 		--create-namespace \
-		$(HELM_SETS))
+		$(HELM_SETS) $(HELM_ARGS))
 	@$(MAKE) wait
 	@$(MAKE) urls
 
@@ -101,10 +102,12 @@ configure: env-verify ## Re-run the configuration Job (re-seeds agents, charters
 		$(HELM_MODEL_SETS))
 	@$(MAKE) logs-configure
 
-wait: ## Wait until Atryum and the demo are ready
+wait: ## Wait until Atryum, the demo, and optional MLflow are ready
 	@oc rollout status deploy/$(RELEASE)-atryum -n "$(NAMESPACE)"
 	@oc rollout status deploy/$(RELEASE)-demos -n "$(NAMESPACE)" 2>/dev/null || true
 	@oc wait --for=condition=complete job/$(RELEASE)-configure -n "$(NAMESPACE)" --timeout=600s 2>/dev/null || true
+	@mlflow=$$(oc get deployment "$(RELEASE)-mlflow" -n "$(NAMESPACE)" --ignore-not-found -o name) && \
+		if [[ -n "$$mlflow" ]]; then oc rollout status "$$mlflow" -n "$(NAMESPACE)" --timeout=300s; fi
 
 ##@ Operate
 
@@ -129,11 +132,11 @@ lint: ## helm lint the chart
 template: env-check ## Render the chart locally for inspection
 	@$(call with_env,helm template "$(RELEASE)" "$(CHART_DIR)" \
 		--namespace "$(NAMESPACE)" \
-		$(HELM_SETS))
+		$(HELM_SETS) $(HELM_ARGS))
 
 ##@ Uninstall
 
-uninstall: ## Remove the Helm release (keeps the namespace and PVC)
+uninstall: ## Remove the Helm release and its resources, leaving the namespace
 	@helm uninstall "$(RELEASE)" --namespace "$(NAMESPACE)"
 
 cleanup-namespace: ## Delete the entire namespace (removes ALL data)

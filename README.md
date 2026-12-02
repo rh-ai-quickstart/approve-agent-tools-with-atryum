@@ -16,6 +16,7 @@ Put a governance gateway between AI agents and their tools: every action is appr
   - [Installation](#installation)
   - [Validating the deployment](#validating-the-deployment)
   - [Walkthrough](#walkthrough)
+  - [MLflow tracing](#mlflow-tracing)
   - [Delete](#delete)
 - [Repository structure](#repository-structure)
 - [References](#references)
@@ -155,9 +156,55 @@ make logs-configure
 5. Try the GDPR demo at the dashboard's `/gdpr` path: erasure under legal hold gets denied, consent withdrawal sails through.
 6. `make configure` re-applies the original seed at any time (idempotent).
 
+### MLflow tracing
+
+Enable the bundled MLflow server when installing the quick start.
+
+```bash
+make install HELM_ARGS='--set mlflow.deploy=true'
+```
+
+To enable it on an existing release, use Helm 3.14 or later to carry forward
+the release's configuration and pick up the chart's MLflow defaults.
+
+```bash
+NS=atryum-quickstart
+helm upgrade quickstart ./chart -n "$NS" --reset-then-reuse-values \
+  --set mlflow.deploy=true --set-string atryum.image.tag=0.10.0
+```
+
+Run the Treasury demo from the [walkthrough](#walkthrough), then open the
+MLflow UI.
+
+```bash
+NS=atryum-quickstart
+oc rollout status -n "$NS" deployment/quickstart-mlflow
+oc port-forward -n "$NS" svc/quickstart-mlflow 5000:5000
+```
+
+At `http://localhost:5000`, open the Default experiment's **Traces** tab.
+Inspect an `atryum.invocation` span for `atryum.tool` and
+`atryum.disposition`. For a tool evaluated by the judge, the trace also
+contains an `atryum.ai_evaluation` span. The chart disables capture of judge
+prompt and completion text. The demo agents' own model calls require
+separate client instrumentation.
+
+The bundled service is private and stores traces in SQLite on an MLflow PVC.
+Set `mlflow.storageClassName` to override the storage class. Otherwise it uses
+the PostgreSQL storage class if set or the cluster default. The installer
+needs permission to manage NetworkPolicies in the project. Keep passing
+`--set mlflow.deploy=true` in `HELM_ARGS` when re-running `make install`.
+Disabling the bundled receiver or uninstalling the release removes its PVC.
+
+To use an existing receiver, leave `mlflow.deploy=false` and set
+`mlflow.tracesEndpoint` to the full HTTP(S) URL ending in `/v1/traces`.
+Set `mlflow.experimentId` to the ID of an existing experiment. The Atryum pod
+must be able to reach the receiver and send it OTLP/HTTP requests.
+[MLflow OTLP setup](https://mlflow.org/docs/latest/genai/tracing/opentelemetry/ingest/)
+
 ### Delete
 
-1. Uninstall the Helm release (keeps the namespace and the PostgreSQL PVC):
+1. Uninstall the Helm release and its resources, leaving the project:
 ```bash
 make uninstall
 ```

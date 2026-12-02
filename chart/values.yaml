@@ -28,7 +28,8 @@ clusterDomain: ""
 atryum:
   image:
     repository: validmind/atryum
-    tag: "latest"
+    # The seed Job uses the demo operator API behavior in this release.
+    tag: "0.10.0"
     pullPolicy: IfNotPresent
   logLevel: info
   # Override Atryum's public URL outright (takes precedence over clusterDomain).
@@ -83,3 +84,13 @@ demo:
 configure:
   enabled: true
   image: registry.access.redhat.com/ubi9/python-312:latest
+
+# Optional export of Atryum invocation and judge spans. Deploy a private demo
+# receiver or set the full OTLP/HTTP traces endpoint of an existing server.
+mlflow:
+  deploy: false
+  image: ghcr.io/mlflow/mlflow:v3.17.2
+  storageSize: 1Gi
+  storageClassName: ""
+  tracesEndpoint: ""
+  experimentId: ""
