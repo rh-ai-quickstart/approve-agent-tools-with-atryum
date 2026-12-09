@@ -282,7 +282,11 @@ Set `mlflow.storageClassName` to override the storage class. Otherwise it uses
 the PostgreSQL storage class if set or the cluster default. The installer
 needs permission to manage NetworkPolicies in the project. Keep passing
 `--set mlflow.deploy=true` in `HELM_ARGS` when re-running `make install`.
-Disabling the bundled receiver or uninstalling the release removes its PVC.
+
+The Helm release owns the bundled MLflow PVC. Helm deletes the claim on
+`helm uninstall` or when the bundled receiver is disabled during an upgrade.
+The persistent volume's reclaim policy controls whether the underlying storage
+is deleted.
 
 To use an existing receiver, leave `mlflow.deploy=false` and set
 `mlflow.tracesEndpoint` to the full HTTP(S) URL ending in `/v1/traces`.
