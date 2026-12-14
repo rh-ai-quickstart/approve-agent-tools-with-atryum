@@ -128,17 +128,39 @@ Gateway Operator (preview channel, 0.7.x API). Each project supports one
 `MCPGatewayExtension`. The GatewayClass must support HTTPRoute query parameter
 matching and URL rewrites. See the [Red Hat installation guide](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.4/html/install_the_mcp_gateway/mcp-gateway-install).
 
-After setting the model credential in `.env`, install in that project.
-`make install` waits for the Gateway, both server registrations and the broker
-deployment. If you installed with Helm, run `make wait NAMESPACE="$NS"` before
-starting the demos.
+Before installing, check which GatewayClasses your cluster accepts.
+
+```bash
+oc get gatewayclass
+```
+
+Choose an accepted class managed by `openshift.io/gateway-controller/v1`.
+The chart defaults to `openshift-default`. Some OpenShift AI clusters provide
+only `data-science-gateway-class`. If you can't list classes, ask your platform
+administrator for the name. The chart uses it for both the Gateway and the
+Service hostname in the MCP URLs.
+
+Set the model credential in `.env` and set `GATEWAY_CLASS` to the name from
+your cluster.
 
 ```bash
 NS=atryum-gateway-dev
-make install NAMESPACE="$NS" HELM_ARGS='--set mcpGateway.enabled=true'
+GATEWAY_CLASS=data-science-gateway-class
+make install NAMESPACE="$NS" \
+  HELM_ARGS="--set mcpGateway.enabled=true --set mcpGateway.gatewayClassName=$GATEWAY_CLASS"
 oc get httproute,mcpsr -n "$NS"
 helm test quickstart -n "$NS"
 ```
+
+`make install` waits for the Gateway, both server registrations and the broker
+deployment. If you installed with Helm, run `make wait NAMESPACE="$NS"` before
+starting the demos. If the Gateway stays unaccepted, check that
+`mcpGateway.gatewayClassName` matches an available class.
+
+Gateway mode pins the default demo image to the digest in
+[`demo.image.digest`](chart/values.yaml). To use a tagged release instead,
+set `demo.image.tag` to that release. To pin a custom image by digest, set
+`demo.image.tag` to `""` and provide the image's digest.
 
 Both applications run with their published entrypoints. One ClusterIP Gateway
 has two listeners so Atryum can evaluate each call before the broker routes it.
@@ -148,16 +170,26 @@ has two listeners so Atryum can evaluate each call before the broker routes it.
    `/mcp/finance` or `/mcp/gdpr`, preserving the query string for Atryum.
 2. Atryum applies the agent's charter and rules. For discovery and approved
    calls, it connects to the operator's `mcp-gateway-route` at `:8080/mcp`.
-   The broker lists both sets of tools. Their names are distinct, so the
-   demo prompts and Atryum rules can use the original names.
+   The two servers use distinct tool names, so the demo prompts and Atryum
+   rules can use the original names.
 3. The seed Job configures Atryum to send `X-Atryum-Server` on each upstream
    request. The two backend HTTPRoutes use internal `.mcp.invalid` hostnames
    and require this header to match the target server before forwarding to
    the mock tools on port 8001. Network policies block direct access from
    the dashboard to the internal listener and Atryum's operator API.
 
-Agent IDs are self-reported routing hints. In direct mode, the dashboard
-uses `ATRYUM_BASE` and Atryum connects directly to the mock servers.
+**Tool visibility in this demo.** Every agent's `tools/list` includes the
+Finance and GDPR tools plus Atryum's own tools. For example, the Treasury
+agent also sees `erase_data`. This adds tokens to the model's prompt and can
+affect tool selection. Atryum checks calls against the agent's rules, and
+the backend routes reject requests for the wrong server.
+
+Agent IDs are self-reported routing hints. For production, authenticate
+callers (for example, with Atryum's `[[auth]]` configuration) and scope tool
+discovery and execution to the authenticated identity.
+
+In direct mode, the dashboard uses `ATRYUM_BASE` and Atryum connects directly
+to the mock servers.
 
 Gateway mode keeps both OpenShift Routes off by default. Set
 `demo.route.enabled=true` to expose just the dashboard. If you upgrade with

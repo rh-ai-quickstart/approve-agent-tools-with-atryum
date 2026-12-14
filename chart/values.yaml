@@ -26,15 +26,18 @@ model:
 clusterDomain: ""
 
 # Opt in to an isolated, cluster-local Red Hat Connectivity Link MCP Gateway
-# (0.7.x API). Install its Operator in the release namespace first.
+# (0.7.x API). Its Operator must watch the release namespace.
 mcpGateway:
   enabled: false
+  # Check `oc get gatewayclass` for an accepted class on your cluster.
+  # Some OpenShift AI clusters use data-science-gateway-class.
   gatewayClassName: openshift-default
 
 atryum:
   image:
     repository: validmind/atryum
-    # The seed Job uses the demo operator API behavior in this release.
+    # The seed Job calls the operator API without a token. Atryum 0.11.0
+    # requires authentication by default.
     tag: "0.10.0"
     pullPolicy: IfNotPresent
   logLevel: info
@@ -74,9 +77,10 @@ demo:
   image:
     repository: validmind/atryum-finance-demo
     tag: "latest"
-    # Gateway mode pins the default image to the 0.1.1 digest. A custom
-    # image must expose the tool names used in the seed rules.
-    digest: ""
+    # Gateway mode pins the default repository's latest tag to the image
+    # tested with the seed rules. Clear the digest to follow latest.
+    # For a custom digest in either mode, set tag to "" and supply digest.
+    digest: "sha256:13fa226e82619813f31ae952475d1792cb087745603bd2cded8aae7fad0de6d0"
     pullPolicy: Always
   route:
     # null enables the dashboard Route in direct mode and disables it in

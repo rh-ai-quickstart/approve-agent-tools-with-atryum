@@ -4,16 +4,14 @@
 {{- define "quickstart.demo" -}}{{ .Release.Name }}-demos{{- end -}}
 {{- define "quickstart.gateway" -}}{{ .Release.Name }}-mcp{{- end -}}
 
-{{/* Pin the gateway demo to the published 0.1.1 tool set. */}}
+{{/* Keep direct installs and custom image tags independent of the gateway pin. */}}
 {{- define "quickstart.demoImage" -}}
-{{- $digest := .Values.demo.image.digest -}}
-{{- if and .Values.mcpGateway.enabled (not $digest) (eq .Values.demo.image.repository "validmind/atryum-finance-demo") (eq .Values.demo.image.tag "latest") -}}
-{{- $digest = "sha256:13fa226e82619813f31ae952475d1792cb087745603bd2cded8aae7fad0de6d0" -}}
-{{- end -}}
-{{- if $digest -}}
-{{- printf "%s@%s" .Values.demo.image.repository $digest -}}
+{{- $image := .Values.demo.image -}}
+{{- $pinGatewayDemo := and .Values.mcpGateway.enabled (eq $image.repository "validmind/atryum-finance-demo") (eq $image.tag "latest") -}}
+{{- if and $image.digest (or $pinGatewayDemo (not $image.tag)) -}}
+{{- printf "%s@%s" $image.repository $image.digest -}}
 {{- else -}}
-{{- printf "%s:%s" .Values.demo.image.repository .Values.demo.image.tag -}}
+{{- printf "%s:%s" $image.repository $image.tag -}}
 {{- end -}}
 {{- end -}}
 

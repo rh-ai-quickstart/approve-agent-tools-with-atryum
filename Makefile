@@ -107,6 +107,7 @@ wait: ## Wait for Atryum, the demo, and the optional MCP Gateway
 	@oc rollout status deploy/$(RELEASE)-demos -n "$(NAMESPACE)" 2>/dev/null || true
 	@oc wait --for=condition=complete job/$(RELEASE)-configure -n "$(NAMESPACE)" --timeout=600s 2>/dev/null || true
 	@# Check a chart-owned ConfigMap so direct installs don't require the Gateway APIs.
+	@# The Operator creates deployment/mcp-gateway. It can become available after the registrations.
 	@gateway=$$(oc get configmap/$(RELEASE)-mcp-service -n "$(NAMESPACE)" --ignore-not-found -o name) && \
 		if [[ -n "$$gateway" ]]; then \
 			oc wait -n "$(NAMESPACE)" --for=condition=Programmed gateway.gateway.networking.k8s.io/$(RELEASE)-mcp --timeout=180s && \
