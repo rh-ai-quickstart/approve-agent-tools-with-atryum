@@ -66,9 +66,9 @@ that project. These are project-level permissions.
 
 In [MCP Gateway mode](#openshift-mcp-gateway), the installer also needs permission
 to manage Gateways, HTTPRoutes, MCPGatewayExtensions, MCPServerRegistrations,
-and NetworkPolicies in the project. Coordinate with your platform administrator
-to make sure the MCP Gateway Operator is installed in the project and the
-cluster has a compatible GatewayClass and Service Mesh with EnvoyFilter support.
+and NetworkPolicies in the project. Ask your platform administrator to confirm
+that the MCP Gateway Operator watches the project and that the cluster has a
+compatible GatewayClass and Service Mesh with EnvoyFilter support.
 
 The Makefile tries to detect the cluster's apps domain with
 `oc get ingresses.config/cluster`. If that read is unavailable, OpenShift
@@ -123,37 +123,41 @@ helm install quickstart ./chart --namespace ${PROJECT} \
 
 ### OpenShift MCP Gateway
 
-For the gateway demo, use a dedicated OpenShift project and install the Red Hat
-Connectivity Link MCP Gateway Operator (preview channel, 0.7.x API) in that
-project with an OwnNamespace OperatorGroup. The cluster needs a GatewayClass
-managed by the OpenShift Gateway API controller and Service Mesh with EnvoyFilter
-support. See the [Red Hat installation guide](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.4/html/install_the_mcp_gateway/mcp-gateway-install).
+Use a dedicated OpenShift project watched by the Red Hat Connectivity Link MCP
+Gateway Operator (preview channel, 0.7.x API). Each project supports one
+`MCPGatewayExtension`. The GatewayClass must support HTTPRoute query parameter
+matching and URL rewrites. See the [Red Hat installation guide](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.4/html/install_the_mcp_gateway/mcp-gateway-install).
 
-After setting the model credential in `.env`, install in the same project:
+After setting the model credential in `.env`, install in that project.
+`make install` waits for the Gateway, both server registrations and the broker
+deployment. If you installed with Helm, run `make wait NAMESPACE="$NS"` before
+starting the demos.
 
 ```bash
 NS=atryum-gateway-dev
 make install NAMESPACE="$NS" HELM_ARGS='--set mcpGateway.enabled=true'
-oc wait -n "$NS" --for=condition=Programmed gateway/quickstart-mcp --timeout=180s
-oc wait -n "$NS" --for=condition=Ready mcpgatewayextension/quickstart-mcp --timeout=180s
-oc wait -n "$NS" --for=condition=Ready mcpsr/quickstart-mcp-finance mcpsr/quickstart-mcp-gdpr --timeout=180s
-oc get httproute mcp-gateway-route -n "$NS"
+oc get httproute,mcpsr -n "$NS"
 helm test quickstart -n "$NS"
 ```
 
-The chart provisions a ClusterIP Gateway and an `MCPGatewayExtension` with
-automatic route management enabled. The operator creates `mcp-gateway-route`
-for the shared `/mcp` broker endpoint. The broker discovers and aggregates
-tools from both server registrations. The chart's `/mcp/finance` and
-`/mcp/gdpr` HTTPRoutes use synthetic `.mcp.invalid` hostnames to route calls
-to the corresponding endpoints on the Atryum adapter.
+Both applications run with their published entrypoints. One ClusterIP Gateway
+has two listeners so Atryum can evaluate each call before the broker routes it.
 
-The demo sets `FINANCE_MCP_URL` and `GDPR_MCP_URL` to the shared `/mcp`
-endpoint. The default mode uses `ATRYUM_BASE` to build the direct MCP URLs.
-The adapters preserve the demo agent ID and the original tool name so Atryum
-can apply the seeded charter and record the decision.
-Network policies limit access to the gateway listener and the two MCP backends.
-This setup uses self-reported demo identities in a dedicated project.
+1. Both demos use the same `/mcp` URL on port 8081. The agent HTTPRoute matches
+   the demo's `agent_id` against the six seeded IDs and rewrites the path to
+   `/mcp/finance` or `/mcp/gdpr`, preserving the query string for Atryum.
+2. Atryum applies the agent's charter and rules. For discovery and approved
+   calls, it connects to the operator's `mcp-gateway-route` at `:8080/mcp`.
+   The broker lists both sets of tools. Their names are distinct, so the
+   demo prompts and Atryum rules can use the original names.
+3. The seed Job configures Atryum to send `X-Atryum-Server` on each upstream
+   request. The two backend HTTPRoutes use internal `.mcp.invalid` hostnames
+   and require this header to match the target server before forwarding to
+   the mock tools on port 8001. Network policies block direct access from
+   the dashboard to the internal listener and Atryum's operator API.
+
+Agent IDs are self-reported routing hints. In direct mode, the dashboard
+uses `ATRYUM_BASE` and Atryum connects directly to the mock servers.
 
 Gateway mode keeps both OpenShift Routes off by default. Set
 `demo.route.enabled=true` to expose just the dashboard. If you upgrade with
@@ -248,7 +252,7 @@ The demo agents' source lives in its own repository and ships as the [`validmind
 
 ## Technical details
 
-- **Integration mode**: this quickstart uses Atryum as an **MCP proxy** — one of its three integration modes (MCP proxy, harness permission check, orchestration control). The demo agents connect to `/mcp/finance` and `/mcp/gdpr` with an `agent_id` that resolves their Atryum agent record; Atryum forwards `tools/list` transparently and intercepts every `tools/call`.
+- **Integration mode**: this quickstart uses Atryum as an **MCP proxy**. The agents reach `/mcp/finance` or `/mcp/gdpr` directly or through the [OpenShift MCP Gateway](#openshift-mcp-gateway). Atryum uses `agent_id` to resolve the agent record, annotates `tools/list` with the applicable rules, and intercepts every `tools/call`.
 - **Decision layers, as seeded** (first match wins): **static rules** auto-approve read-only tools in-process (~1 ms, no model call) → **AI evaluation** judges state-changing tools against the calling agent's charter, returning a decision with confidence and reasoning → a blanket **human approval** fallback holds anything unmatched. AI evaluation **fails closed** to human approval if the judge LLM is unreachable. A judge check runs alongside a multi-second agent reasoning turn, so the overhead is a fraction of a step the loop already pays for.
 - **Latency**: the vast majority of calls resolve on the static-rule path with no model call; only forwarded calls pay for the judge.
 - **Charters** come from a ValidMind AI-governance organization template (the same text a governed org would sync from ValidMind); here they're seeded directly onto Atryum agent records, so no ValidMind connection is needed.

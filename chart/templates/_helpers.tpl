@@ -4,7 +4,7 @@
 {{- define "quickstart.demo" -}}{{ .Release.Name }}-demos{{- end -}}
 {{- define "quickstart.gateway" -}}{{ .Release.Name }}-mcp{{- end -}}
 
-{{/* Gateway mode uses the verified demo client and its bundled Python environment. */}}
+{{/* Pin the gateway demo to the published 0.1.1 tool set. */}}
 {{- define "quickstart.demoImage" -}}
 {{- $digest := .Values.demo.image.digest -}}
 {{- if and .Values.mcpGateway.enabled (not $digest) (eq .Values.demo.image.repository "validmind/atryum-finance-demo") (eq .Values.demo.image.tag "latest") -}}

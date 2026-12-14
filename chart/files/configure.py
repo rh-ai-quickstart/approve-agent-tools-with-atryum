@@ -20,7 +20,7 @@ import urllib.error
 import urllib.request
 
 ATRYUM = os.environ["ATRYUM_URL"].rstrip("/")
-DEMO_MCP_BASE = os.environ["DEMO_MCP_BASE"].rstrip("/")
+MCP_GATEWAY_URL = os.environ.get("MCP_GATEWAY_URL")
 SEED_PATH = os.environ.get("SEED_PATH", "/seed/seed.json")
 
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
@@ -63,9 +63,14 @@ def seed_servers(seed):
     for s in seed["servers"]:
         body = {
             "mode": s["mode"],
-            "base_url": f"{DEMO_MCP_BASE}{s['path']}",
             "enabled": True,
         }
+        if MCP_GATEWAY_URL:
+            # The backend HTTPRoute must match the server Atryum authorized.
+            body["base_url"] = MCP_GATEWAY_URL
+            body["auth_headers"] = [{"name": "X-Atryum-Server", "value": s["name"]}]
+        else:
+            body["base_url"] = os.environ["DEMO_MCP_BASE"].rstrip("/") + s["path"]
         call("PUT", f"/api/v1/servers/{s['name']}", body)
         print(f"server {s['name']} -> {body['base_url']}")
 

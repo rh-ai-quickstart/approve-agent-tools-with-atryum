@@ -74,8 +74,8 @@ demo:
   image:
     repository: validmind/atryum-finance-demo
     tag: "latest"
-    # Gateway mode defaults to the published image whose Python client the
-    # adapter was built against. Override for a compatible rebuilt demo.
+    # Gateway mode pins the default image to the 0.1.1 digest. A custom
+    # image must expose the tool names used in the seed rules.
     digest: ""
     pullPolicy: Always
   route:
