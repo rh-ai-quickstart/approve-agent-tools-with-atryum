@@ -33,7 +33,12 @@ Financial institutions want the productivity of agentic AI — an accounts-payab
 
 This quickstart demonstrates enforcement at the only place it cannot be bypassed: the tool boundary. Atryum sits inline between each agent and its tools, and every tool call is checked against policy *before it executes*. Two decision layers do the work: **static rules** — deterministic access-control lists that auto-approve, auto-deny, or forward each operation, resolving the easy calls in about a millisecond — and **AI evaluation**, where an independent LLM judge reads the call (arguments included) against that agent's *charter*, a plain-language constitution of what it may and may not do, returning a decision with its confidence and reasoning. Anything unmatched is held for a human: the call pauses, not the platform. Every decision lands in a durable audit log.
 
-The included demo makes this concrete. Three finance agents (treasury disbursement, portfolio rebalancing, customer servicing) and three GDPR data-subject-rights agents run against mock backends. The agents are deliberately naive — they attempt every action and let the gateway decide. Across one run you'll see the full spectrum of outcomes: a $240 invoice to a verified payee is **auto-approved** by a static rule, a routine disbursement is **AI-approved** against the treasury charter, a large payment is held for **human approval**, and a payment to a sanctioned account — or an erasure request under legal hold — is **denied** with the judge's reasoning attached.
+The demo runs three Finance agents and three GDPR agents against mock
+backends. By default, they call Atryum through the OpenShift MCP Gateway.
+For example, when the Treasury agent processes invoices, a static rule
+allows it to look up payees. The judge evaluates payment requests against
+the charter, approving routine payments, holding large ones for review,
+and denying payments to sanctioned accounts.
 
 ### Architecture diagrams
 
@@ -47,28 +52,33 @@ Atryum sits inline between the agents and the tools they call — every tool cal
 
 No GPU is required — the LLM is consumed as a service (OpenAI or any OpenAI-compatible endpoint).
 
-**Total for the quickstart (3 pods + a short-lived seed Job):**
+**Application resources (Atryum, PostgreSQL, and the demo):**
 - CPU: 0.5 vCPU (requests) / ~2 vCPU burst
 - Memory: 1 GiB (requests) / 2 GiB (limits)
 - Storage: 10 GiB PersistentVolume (PostgreSQL)
 
+Allow additional capacity for the seed Job and, in the default installation,
+the Gateway proxy and MCP broker.
+
 ### Minimum software requirements
 
-- OpenShift 4.14 or later (any cluster with the Route API and a default StorageClass)
+- OpenShift 4.14 or later with a default StorageClass
+- For the default install, a project watched by the [MCP Gateway Operator](#openshift-mcp-gateway), a compatible GatewayClass, and Service Mesh with EnvoyFilter support
+- For direct mode, the OpenShift Route API if you want public URLs
 - No OpenShift AI dependency — optional: point `model.endpoint` at an OpenShift AI model server instead of OpenAI
 - `oc` CLI 4.14+, `helm` 3.12+, `make`
 
 ### Required user permissions
 
-The default install needs access to a project and permission to manage
-Deployments, Services, Secrets, ConfigMaps, Jobs, Pods, PVCs, and Routes in
-that project. These are project-level permissions.
+Both modes need access to a project and permission to manage Deployments,
+Services, Secrets, ConfigMaps, Jobs, Pods, and PVCs. Exposing a dashboard or
+the Atryum UI also requires permission to manage Routes.
 
-In [MCP Gateway mode](#openshift-mcp-gateway), the installer also needs permission
+The default [MCP Gateway mode](#openshift-mcp-gateway) also requires permission
 to manage Gateways, HTTPRoutes, MCPGatewayExtensions, MCPServerRegistrations,
-and NetworkPolicies in the project. Ask your platform administrator to confirm
-that the MCP Gateway Operator watches the project and that the cluster has a
-compatible GatewayClass and Service Mesh with EnvoyFilter support.
+and NetworkPolicies in the project. Automatic class selection requires
+permission to list GatewayClasses. You can specify the class explicitly if
+your account lacks this permission.
 
 The Makefile tries to detect the cluster's apps domain with
 `oc get ingresses.config/cluster`. If that read is unavailable, OpenShift
@@ -97,24 +107,41 @@ make env-init          # creates .env
 # edit .env: set MODEL_API_KEY (and MODEL_NAME/MODEL_ENDPOINT for non-OpenAI endpoints)
 ```
 
-3. Install (creates the project, deploys Atryum + demo, seeds agents/charters/rules, prints the URLs):
+3. Install in a dedicated project watched by the MCP Gateway Operator.
+The [gateway prerequisites and class selection](#openshift-mcp-gateway)
+apply by default.
+
 ```bash
-make install
+NS=atryum-quickstart
+make install NAMESPACE="$NS"
 ```
 
-Defaults: project `atryum-quickstart`, release `quickstart` — override like `make install NAMESPACE=my-project`.
+The default release is `quickstart`. Both UIs are private. Run the two
+port-forward commands printed by `make install` in separate terminals.
+
+**Direct mode.** If the cluster lacks the gateway prerequisites, connect
+the agents directly to Atryum by opting out explicitly.
+
+```bash
+make install NAMESPACE="$NS" HELM_ARGS='--set mcpGateway.enabled=false'
+```
+
+Direct mode creates public Routes for both UIs by default. The demo has
+no authentication. To keep it private, also pass `--set demo.route.enabled=false`
+and `--set atryum.route.enabled=false` in `HELM_ARGS`. Keep your mode and
+Route flags when rerunning `make install`.
 
 <details>
 <summary>Prefer plain Helm? (what the Makefile runs)</summary>
 
 ```bash
-PROJECT="atryum-quickstart"
-oc new-project ${PROJECT}
-helm install quickstart ./chart --namespace ${PROJECT} \
+NS=atryum-quickstart
+helm install quickstart ./chart --namespace "$NS" --create-namespace \
   --set model.api_key=YOUR_API_KEY \
   --set model.name=YOUR_MODEL_NAME \
-  --set model.endpoint=YOUR_MODEL_ENDPOINT \
-  --set clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}')
+  --set model.endpoint=YOUR_MODEL_ENDPOINT
+make wait NAMESPACE="$NS"
+make urls NAMESPACE="$NS"
 ```
 
 > **Note**: `model.endpoint` is the base URL **without** the `/v1` suffix (e.g. `https://my-maas-instance:443`). Leave `model.endpoint` empty to use OpenAI directly.
@@ -128,39 +155,38 @@ Gateway Operator (preview channel, 0.7.x API). Each project supports one
 `MCPGatewayExtension`. The GatewayClass must support HTTPRoute query parameter
 matching and URL rewrites. See the [Red Hat installation guide](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.4/html/install_the_mcp_gateway/mcp-gateway-install).
 
-Before installing, check which GatewayClasses your cluster accepts.
+During a live install, Helm checks for the Gateway and MCP APIs and selects
+an accepted class managed by `openshift.io/gateway-controller/v1`. It prefers
+`openshift-default`. Otherwise it uses the sole accepted OpenShift class.
+If there are several alternatives, choose one explicitly. To see your options,
+run the following command.
 
 ```bash
 oc get gatewayclass
 ```
 
-Choose an accepted class managed by `openshift.io/gateway-controller/v1`.
-The chart defaults to `openshift-default`. Some OpenShift AI clusters provide
-only `data-science-gateway-class`. If you can't list classes, ask your platform
-administrator for the name. The chart uses it for both the Gateway and the
-Service hostname in the MCP URLs.
-
-Set the model credential in `.env` and set `GATEWAY_CLASS` to the name from
-your cluster.
+If you can't list classes, ask your administrator for the name. To skip
+discovery, pass the class at install time. For example, on OpenShift AI
+clusters with `data-science-gateway-class`, use the following command.
 
 ```bash
-NS=atryum-gateway-dev
+NS=atryum-quickstart
 GATEWAY_CLASS=data-science-gateway-class
-make install NAMESPACE="$NS" \
-  HELM_ARGS="--set mcpGateway.enabled=true --set mcpGateway.gatewayClassName=$GATEWAY_CLASS"
-oc get httproute,mcpsr -n "$NS"
-helm test quickstart -n "$NS"
+make install NAMESPACE="$NS" HELM_ARGS="--set mcpGateway.gatewayClassName=$GATEWAY_CLASS"
 ```
 
-`make install` waits for the Gateway, both server registrations and the broker
-deployment. If you installed with Helm, run `make wait NAMESPACE="$NS"` before
-starting the demos. If the Gateway stays unaccepted, check that
-`mcpGateway.gatewayClassName` matches an available class.
+The class determines both the Gateway and the Service hostname in the MCP
+URLs. Keep the same class on upgrades. When no override is set, Helm reuses
+the class on the existing Gateway.
+Offline `helm template` uses `openshift-default` unless you supply a class.
+`make install` waits for the Gateway, both server registrations, and the
+broker. If readiness stalls, check the class and whether the Operator
+watches the project with your administrator.
 
-Gateway mode pins the default demo image to the digest in
-[`demo.image.digest`](chart/values.yaml). To use a tagged release instead,
-set `demo.image.tag` to that release. To pin a custom image by digest, set
-`demo.image.tag` to `""` and provide the image's digest.
+Both modes use `validmind/atryum-finance-demo:0.2.0`. To pin a custom image
+by digest, clear `demo.image.tag` and set `demo.image.digest`. When upgrading
+with `--reuse-values`, explicitly set `demo.image.tag=0.2.0` and
+`mcpGateway.enabled=true` to replace older saved defaults.
 
 Both applications run with their published entrypoints. One ClusterIP Gateway
 has two listeners so Atryum can evaluate each call before the broker routes it.
@@ -218,20 +244,21 @@ endpoint response status without printing its response body or the key.
 
 ### Validating the deployment
 
-1. Check all pods are running and the seed Job completed:
+1. Check that the deployments are ready and the seed Job completed.
 ```bash
-make status        # or: oc get pods,jobs,routes -n atryum-quickstart
+make status NAMESPACE="$NS"
+oc get httproute,mcpsr -n "$NS"  # Gateway mode only
 ```
 Expected: `quickstart-atryum`, `quickstart-postgres`, and `quickstart-demos` pods `Running`; job `quickstart-configure` `Complete`.
 
-2. Get the URLs:
+2. Print the URLs and any required port-forward commands.
 ```bash
-make urls
+make urls NAMESPACE="$NS"
 ```
 
 3. See what the seeding Job configured (servers, 6 agents + charters, 5 rules, judge):
 ```bash
-make logs-configure
+make logs-configure NAMESPACE="$NS"
 ```
 
 ### Walkthrough
@@ -289,7 +316,7 @@ The demo agents' source lives in its own repository and ships as the [`validmind
 - **Latency**: the vast majority of calls resolve on the static-rule path with no model call; only forwarded calls pay for the judge.
 - **Charters** come from a ValidMind AI-governance organization template (the same text a governed org would sync from ValidMind); here they're seeded directly onto Atryum agent records, so no ValidMind connection is needed.
 - **Seeding** is a Helm post-install/post-upgrade hook Job driving Atryum's REST API (`/api/v1/servers`, `/api/v1/agents`, `/api/v1/rules`, `/api/v1/llm-configs`) — idempotent, stdlib-Python only.
-- **Auth**: Atryum runs in no-auth quickstart mode (no `[[auth]]` blocks): its UI and operator API are unprotected behind the Route. Intentional for a demo cluster — add auth before exposing further.
+- Atryum runs without authentication in this quickstart. Gateway mode keeps its UI and operator API internal. Configure authentication before exposing either service beyond the demo environment.
 - **Images**: `validmind/atryum` (gateway) and `validmind/atryum-finance-demo` (dashboard :8000, mock MCP backends :8001); both run under OpenShift's arbitrary UIDs. PostgreSQL is `quay.io/sclorg/postgresql-16-c9s`.
 
 ## Tags

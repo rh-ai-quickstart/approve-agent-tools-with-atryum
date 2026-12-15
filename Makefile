@@ -12,7 +12,7 @@ HELM_ARGS ?=
 ATRYUM_IMAGE ?= validmind/atryum
 ATRYUM_TAG   ?= 0.10.0
 DEMO_IMAGE   ?= validmind/atryum-finance-demo
-DEMO_TAG     ?= latest
+DEMO_TAG     ?= 0.2.0
 
 # OpenShift apps wildcard domain, used to compute stable Route hosts and
 # Atryum's public_base_url. Auto-detected; override if detection fails.
@@ -118,9 +118,20 @@ wait: ## Wait for Atryum, the demo, and the optional MCP Gateway
 
 ##@ Operate
 
-urls: ## Print the Atryum and demo dashboard URLs
-	@echo "Atryum UI      : https://$$(oc get route $(RELEASE)-atryum -n '$(NAMESPACE)' -o jsonpath='{.spec.host}' 2>/dev/null || echo '<no route>')"
-	@echo "Demo dashboard : https://$$(oc get route $(RELEASE)-demos -n '$(NAMESPACE)' -o jsonpath='{.spec.host}' 2>/dev/null || echo '<no route>')"
+urls: ## Print Route URLs or local port-forward commands for private services
+	@set -e; for component in atryum demos; do \
+		service="$(RELEASE)-$$component"; \
+		found=$$(oc get service "$$service" -n "$(NAMESPACE)" --ignore-not-found -o name); \
+		[[ -n "$$found" ]] || continue; \
+		host=$$(oc get route "$$service" -n "$(NAMESPACE)" --ignore-not-found -o jsonpath='{.spec.host}' 2>/dev/null || true); \
+		if [[ "$$component" == atryum ]]; then port=8080; path=/ui/; else port=8000; path=/finance; fi; \
+		if [[ -n "$$host" ]]; then \
+			echo "$$component: https://$$host$$path"; \
+		else \
+			echo "$$component: http://localhost:$$port$$path"; \
+			echo "  oc port-forward -n $(NAMESPACE) svc/$$service $$port:$$port"; \
+		fi; \
+	done
 
 status: ## Show pods, jobs, and routes in the namespace
 	@oc get pods,jobs,routes -n "$(NAMESPACE)"
