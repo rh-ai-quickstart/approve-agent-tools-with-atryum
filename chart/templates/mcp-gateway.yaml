@@ -2,6 +2,9 @@
 {{- if not (and .Values.demo.enabled .Values.configure.enabled) }}
 {{- fail "mcpGateway.enabled requires both demo.enabled and configure.enabled" }}
 {{- end }}
+{{- if not .Values.mcpGateway.gatewayClassName }}
+{{- fail "mcpGateway.gatewayClassName is required: pick an accepted class from `oc get gatewayclass` (make install detects it), or install without the gateway with --set mcpGateway.enabled=false" }}
+{{- end }}
 {{- $seed := .Files.Get "files/seed.json" | fromJson }}
 apiVersion: v1
 kind: ConfigMap
@@ -176,6 +179,16 @@ spec:
               gateway.networking.k8s.io/gateway-name: {{ include "quickstart.gateway" . }}
       ports:
         - port: 8080
+    {{- if include "quickstart.atryumRouteEnabled" . }}
+    # The Atryum UI Route: traffic arrives from the OpenShift router pods.
+    # The demo pod is still not in this list, so it cannot reach the operator API.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              network.openshift.io/policy-group: ingress
+      ports:
+        - port: 8080
+    {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

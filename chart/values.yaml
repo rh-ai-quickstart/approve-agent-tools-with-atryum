@@ -25,13 +25,17 @@ model:
 # servers would need a real public URL).
 clusterDomain: ""
 
-# Opt in to an isolated, cluster-local Red Hat Connectivity Link MCP Gateway
-# (0.7.x API). Its Operator must watch the release namespace.
+# Route the demo agents through a cluster-local Red Hat Connectivity Link MCP
+# Gateway (0.7.x API) in front of Atryum. On by default: the MCP Gateway
+# Operator must watch the release namespace. Set enabled=false for a direct
+# install with no gateway prerequisites (the agents talk to Atryum directly).
 mcpGateway:
-  enabled: false
-  # Check `oc get gatewayclass` for an accepted class on your cluster.
-  # Some OpenShift AI clusters use data-science-gateway-class.
-  gatewayClassName: openshift-default
+  enabled: true
+  # REQUIRED when enabled. There is no safe default: an accepted class on this
+  # cluster, from `oc get gatewayclass` (OpenShift AI clusters usually have
+  # data-science-gateway-class). `make install` detects the first accepted
+  # class; plain helm installs must set it.
+  gatewayClassName: ""
 
 atryum:
   image:
@@ -44,7 +48,8 @@ atryum:
   # Override Atryum's public URL outright (takes precedence over clusterDomain).
   publicBaseUrl: ""
   route:
-    # Applies to the direct deployment only. Gateway mode keeps Atryum internal.
+    # The walkthrough approves held calls in this UI. Set false to keep
+    # Atryum reachable only inside the cluster (then use oc port-forward).
     enabled: true
     host: ""
   resources:
@@ -76,16 +81,16 @@ demo:
   enabled: true
   image:
     repository: validmind/atryum-finance-demo
-    tag: "latest"
-    # Gateway mode pins the default repository's latest tag to the image
-    # tested with the seed rules. Clear the digest to follow latest.
-    # For a custom digest in either mode, set tag to "" and supply digest.
-    digest: "sha256:13fa226e82619813f31ae952475d1792cb087745603bd2cded8aae7fad0de6d0"
-    pullPolicy: Always
+    # A released tag of the demo image. The seed rules and charters are
+    # written against the tool names this release serves.
+    tag: "0.2.0"
+    # Optional: pin by digest instead (set tag to "" and supply the digest).
+    digest: ""
+    pullPolicy: IfNotPresent
   route:
-    # null enables the dashboard Route in direct mode and disables it in
-    # Gateway mode. Set true or false to override.
-    enabled: null
+    # The dashboard Route is on in both modes. Set false to keep the demo
+    # reachable only inside the cluster (then use oc port-forward).
+    enabled: true
     host: ""
   resources:
     requests:

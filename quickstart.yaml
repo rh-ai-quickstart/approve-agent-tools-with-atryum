@@ -42,3 +42,14 @@ deployment:
       description: OpenShift apps wildcard domain for stable Route hosts (leave empty for auto-assigned hosts).
       type: string
       required: false
+    - key: mcpGateway.enabled
+      label: Use the OpenShift MCP Gateway
+      description: Route agent tool calls through a Red Hat Connectivity Link MCP Gateway in front of Atryum (requires the MCP Gateway Operator in the project). Set false for a direct install with no gateway prerequisites.
+      type: boolean
+      default: true
+      required: false
+    - key: mcpGateway.gatewayClassName
+      label: GatewayClass
+      description: An accepted GatewayClass on this cluster (oc get gatewayclass), e.g. data-science-gateway-class. Required when the MCP Gateway is enabled.
+      type: string
+      required: false

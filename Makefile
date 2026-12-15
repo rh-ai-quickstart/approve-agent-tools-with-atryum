@@ -12,7 +12,11 @@ HELM_ARGS ?=
 ATRYUM_IMAGE ?= validmind/atryum
 ATRYUM_TAG   ?= 0.10.0
 DEMO_IMAGE   ?= validmind/atryum-finance-demo
-DEMO_TAG     ?= latest
+DEMO_TAG     ?= 0.2.0
+
+# Route the agents through the OpenShift MCP Gateway (default). MCP_GATEWAY=false
+# installs without it: no operator, no GatewayClass, agents talk to Atryum directly.
+MCP_GATEWAY  ?= true
 
 # OpenShift apps wildcard domain, used to compute stable Route hosts and
 # Atryum's public_base_url. Auto-detected; override if detection fails.
@@ -20,6 +24,11 @@ DEMO_TAG     ?= latest
 # offline targets (env-init, lint, …) never wait on oc; the request itself
 # is capped at 5s.
 CLUSTER_DOMAIN ?= $(shell oc get ingresses.config/cluster -o jsonpath='{.spec.domain}' --request-timeout=5s 2>/dev/null)
+
+# First GatewayClass the cluster has accepted (e.g. data-science-gateway-class on
+# OpenShift AI). Override with GATEWAY_CLASS=<name> if detection picks the wrong
+# one or the user cannot list classes. Same deferred-expansion rules as above.
+GATEWAY_CLASS ?= $(shell oc get gatewayclass -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .status.conditions[?(@.type=="Accepted")]}{.status}{end}{"\n"}{end}' --request-timeout=5s 2>/dev/null | awk '$$2=="True"{print $$1; exit}')
 
 # Source .env for helm/oc recipes (MODEL_API_KEY, MODEL_NAME, MODEL_ENDPOINT).
 define with_env
@@ -40,6 +49,8 @@ HELM_MODEL_SETS = \
 
 HELM_SETS = \
 	--set-string clusterDomain="$(CLUSTER_DOMAIN)" \
+	--set mcpGateway.enabled=$(MCP_GATEWAY) \
+	--set-string mcpGateway.gatewayClassName="$(GATEWAY_CLASS)" \
 	--set-string atryum.image.repository="$(ATRYUM_IMAGE)" \
 	--set-string atryum.image.tag="$(ATRYUM_TAG)" \
 	--set-string demo.image.repository="$(DEMO_IMAGE)" \
@@ -47,7 +58,7 @@ HELM_SETS = \
 	$(HELM_MODEL_SETS)
 
 .PHONY: help env-init env-check env-verify namespace lint template \
-	install configure wait status urls logs logs-configure uninstall cleanup-namespace
+	gateway-check install configure wait status urls logs logs-configure uninstall cleanup-namespace
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*##"; printf "Usage: make [target]\n\nTargets:\n"} \
@@ -60,6 +71,8 @@ help: ## Show available targets
 	@echo "  ATRYUM_IMAGE=$(ATRYUM_IMAGE):$(ATRYUM_TAG)"
 	@echo "  DEMO_IMAGE=$(DEMO_IMAGE):$(DEMO_TAG)"
 	@echo "  CLUSTER_DOMAIN   (auto-detected from the cluster at install time; override if detection fails)"
+	@echo "  MCP_GATEWAY=$(MCP_GATEWAY)   (false: install without the OpenShift MCP Gateway)"
+	@echo "  GATEWAY_CLASS    (auto-detected: first accepted GatewayClass; override if detection fails)"
 
 ##@ Setup
 
@@ -87,7 +100,16 @@ namespace: ## Create or select the OpenShift project
 
 ##@ Install
 
-install: env-verify namespace ## Install Atryum + demo and seed agents, charters, and rules
+gateway-check: ## In gateway mode, fail early if the operator or an accepted GatewayClass is missing
+	@if [[ "$(MCP_GATEWAY)" == "true" ]]; then \
+		if ! oc get crd mcpgatewayextensions.mcp.kuadrant.io >/dev/null 2>&1; then \
+			echo "MCP Gateway Operator not installed (no mcpgatewayextensions CRD). Install it in project $(NAMESPACE) (README: Prerequisites) or run: make install MCP_GATEWAY=false"; exit 1; fi; \
+		if [[ -z "$(GATEWAY_CLASS)" ]]; then \
+			echo "No accepted GatewayClass found (oc get gatewayclass). Pass GATEWAY_CLASS=<name> or run: make install MCP_GATEWAY=false"; exit 1; fi; \
+		echo "Using GatewayClass $(GATEWAY_CLASS)"; \
+	fi
+
+install: env-verify namespace gateway-check ## Install Atryum + demo and seed agents, charters, and rules
 	@$(call with_env,helm upgrade --install "$(RELEASE)" "$(CHART_DIR)" \
 		--namespace "$(NAMESPACE)" \
 		--create-namespace \

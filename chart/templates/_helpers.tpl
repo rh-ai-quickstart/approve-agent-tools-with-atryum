@@ -4,14 +4,13 @@
 {{- define "quickstart.demo" -}}{{ .Release.Name }}-demos{{- end -}}
 {{- define "quickstart.gateway" -}}{{ .Release.Name }}-mcp{{- end -}}
 
-{{/* Keep direct installs and custom image tags independent of the gateway pin. */}}
+{{/* Demo image: a digest pin wins when the tag is cleared, else repository:tag. */}}
 {{- define "quickstart.demoImage" -}}
 {{- $image := .Values.demo.image -}}
-{{- $pinGatewayDemo := and .Values.mcpGateway.enabled (eq $image.repository "validmind/atryum-finance-demo") (eq $image.tag "latest") -}}
-{{- if and $image.digest (or $pinGatewayDemo (not $image.tag)) -}}
+{{- if and $image.digest (not $image.tag) -}}
 {{- printf "%s@%s" $image.repository $image.digest -}}
 {{- else -}}
-{{- printf "%s:%s" $image.repository $image.tag -}}
+{{- printf "%s:%s" $image.repository (required "Set demo.image.tag (or clear it and set demo.image.digest)" $image.tag) -}}
 {{- end -}}
 {{- end -}}
 
@@ -88,15 +87,14 @@ the two get different passwords and Atryum can never authenticate.
 {{- end -}}
 {{- end -}}
 
-{{/* Atryum's operator API stays internal in Gateway mode. */}}
+{{/* Routes are on in both modes unless explicitly disabled. */}}
 {{- define "quickstart.atryumRouteEnabled" -}}
-{{- if and .Values.atryum.route.enabled (not .Values.mcpGateway.enabled) -}}true{{- end -}}
+{{- if .Values.atryum.route.enabled -}}true{{- end -}}
 {{- end -}}
 
-{{/* Default the demo Route by deployment mode. Honor explicit true or false. */}}
 {{- define "quickstart.demoRouteEnabled" -}}
 {{- $enabled := .Values.demo.route.enabled -}}
-{{- if or $enabled (and (kindIs "invalid" $enabled) (not .Values.mcpGateway.enabled)) -}}true{{- end -}}
+{{- if or $enabled (kindIs "invalid" $enabled) -}}true{{- end -}}
 {{- end -}}
 
 {{/* Atryum's public base URL: explicit value > computed route host > in-cluster service. */}}
