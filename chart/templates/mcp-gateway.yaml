@@ -1,6 +1,6 @@
 {{- if .Values.mcpGateway.enabled }}
 {{- if not (and .Values.demo.enabled .Values.configure.enabled) }}
-{{- fail "mcpGateway.enabled requires both demo.enabled and configure.enabled" }}
+{{- fail "mcpGateway.enabled requires both demo.enabled and configure.enabled. Set mcpGateway.enabled=false for direct mode." }}
 {{- end }}
 {{- $seed := .Files.Get "files/seed.json" | fromJson }}
 apiVersion: v1
@@ -23,7 +23,7 @@ metadata:
     app.kubernetes.io/name: {{ include "quickstart.gateway" . }}
     {{- include "quickstart.labels" . | nindent 4 }}
 spec:
-  gatewayClassName: {{ .Values.mcpGateway.gatewayClassName | quote }}
+  gatewayClassName: {{ include "quickstart.gatewayClass" . | quote }}
   infrastructure:
     parametersRef:
       group: ""
@@ -176,6 +176,7 @@ spec:
               gateway.networking.k8s.io/gateway-name: {{ include "quickstart.gateway" . }}
       ports:
         - port: 8080
+          protocol: TCP
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -193,6 +194,7 @@ spec:
     {{- if include "quickstart.demoRouteEnabled" . }}
     - ports:
         - port: 8000
+          protocol: TCP
     {{- end }}
     - from:
         - podSelector:
@@ -204,6 +206,7 @@ spec:
               app.kubernetes.io/managed-by: mcp-gateway-controller
       ports:
         - port: 8001
+          protocol: TCP
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -224,6 +227,7 @@ spec:
               app.kubernetes.io/name: {{ include "quickstart.demo" . }}
       ports:
         - port: 8081
+          protocol: TCP
     - from:
         - podSelector:
             matchLabels:
@@ -234,4 +238,5 @@ spec:
               app.kubernetes.io/managed-by: mcp-gateway-controller
       ports:
         - port: 8080
+          protocol: TCP
 {{- end }}

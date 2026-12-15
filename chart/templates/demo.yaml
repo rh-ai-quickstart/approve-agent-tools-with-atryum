@@ -45,7 +45,11 @@ spec:
           type: RuntimeDefault
       containers:
         - name: demos
-          image: {{ include "quickstart.demoImage" . | quote }}
+          {{- if .Values.demo.image.tag }}
+          image: "{{ .Values.demo.image.repository }}:{{ .Values.demo.image.tag }}"
+          {{- else }}
+          image: "{{ .Values.demo.image.repository }}@{{ required "Set demo.image.tag or demo.image.digest" .Values.demo.image.digest }}"
+          {{- end }}
           imagePullPolicy: {{ .Values.demo.image.pullPolicy }}
           ports:
             - name: dashboard

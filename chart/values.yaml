@@ -25,13 +25,13 @@ model:
 # servers would need a real public URL).
 clusterDomain: ""
 
-# Opt in to an isolated, cluster-local Red Hat Connectivity Link MCP Gateway
-# (0.7.x API). Its Operator must watch the release namespace.
+# The Red Hat Connectivity Link MCP Gateway Operator (0.7.x API) must watch
+# the release namespace. Set enabled to false to connect directly to Atryum.
 mcpGateway:
-  enabled: false
-  # Check `oc get gatewayclass` for an accepted class on your cluster.
-  # Some OpenShift AI clusters use data-science-gateway-class.
-  gatewayClassName: openshift-default
+  enabled: true
+  # Empty selects openshift-default if accepted, then the sole accepted
+  # OpenShift class. Set an explicit name to skip cluster-wide discovery.
+  gatewayClassName: ""
 
 atryum:
   image:
@@ -44,8 +44,8 @@ atryum:
   # Override Atryum's public URL outright (takes precedence over clusterDomain).
   publicBaseUrl: ""
   route:
-    # Applies to the direct deployment only. Gateway mode keeps Atryum internal.
-    enabled: true
+    # Set true to publish the Atryum UI and operator API in direct mode.
+    enabled: false
     host: ""
   resources:
     requests:
@@ -76,16 +76,13 @@ demo:
   enabled: true
   image:
     repository: validmind/atryum-finance-demo
-    tag: "latest"
-    # Gateway mode pins the default repository's latest tag to the image
-    # tested with the seed rules. Clear the digest to follow latest.
-    # For a custom digest in either mode, set tag to "" and supply digest.
-    digest: "sha256:13fa226e82619813f31ae952475d1792cb087745603bd2cded8aae7fad0de6d0"
-    pullPolicy: Always
+    tag: "0.2.0"
+    # To pin a custom image by digest, clear tag and set digest.
+    digest: ""
+    pullPolicy: IfNotPresent
   route:
-    # null enables the dashboard Route in direct mode and disables it in
-    # Gateway mode. Set true or false to override.
-    enabled: null
+    # Set true to publish the demo dashboard Route in either mode.
+    enabled: false
     host: ""
   resources:
     requests:

@@ -4,19 +4,57 @@
 {{- define "quickstart.demo" -}}{{ .Release.Name }}-demos{{- end -}}
 {{- define "quickstart.gateway" -}}{{ .Release.Name }}-mcp{{- end -}}
 
-{{/* Keep direct installs and custom image tags independent of the gateway pin. */}}
-{{- define "quickstart.demoImage" -}}
-{{- $image := .Values.demo.image -}}
-{{- $pinGatewayDemo := and .Values.mcpGateway.enabled (eq $image.repository "validmind/atryum-finance-demo") (eq $image.tag "latest") -}}
-{{- if and $image.digest (or $pinGatewayDemo (not $image.tag)) -}}
-{{- printf "%s@%s" $image.repository $image.digest -}}
+{{/* Resolve once so the Gateway and every Service URL use the same class. */}}
+{{- define "quickstart.gatewayClass" -}}
+{{- if not .Values._gatewayClass -}}
+  {{- $name := .Values.mcpGateway.gatewayClassName -}}
+  {{- /* Offline helm template and lint have no discovered Kubernetes kinds. */ -}}
+  {{- if .Capabilities.APIVersions.Has "v1/Service" -}}
+    {{- $apis := list "gateway.networking.k8s.io/v1/GatewayClass" "gateway.networking.k8s.io/v1/Gateway" "gateway.networking.k8s.io/v1/HTTPRoute"
+                      "mcp.kuadrant.io/v1alpha1/MCPGatewayExtension" "mcp.kuadrant.io/v1alpha1/MCPServerRegistration" -}}
+    {{- range $api := $apis -}}
+      {{- if not ($.Capabilities.APIVersions.Has $api) -}}
+        {{- fail (printf "Missing %s. Check Gateway API and the MCP Gateway Operator, or set mcpGateway.enabled=false for direct mode." $api) -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if and (not $name) .Release.IsUpgrade -}}
+      {{- /* Reuse the installed class to keep the Gateway Service hostname stable. */ -}}
+      {{- with lookup "gateway.networking.k8s.io/v1" "Gateway" .Release.Namespace (include "quickstart.gateway" .) -}}
+        {{- $name = .spec.gatewayClassName -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if not $name -}}
+      {{- $classes := lookup "gateway.networking.k8s.io/v1" "GatewayClass" "" "" -}}
+      {{- $name = include "quickstart.selectGatewayClass" $classes.items -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $_ := set .Values "_gatewayClass" (default "openshift-default" $name) -}}
+{{- end -}}
+{{- .Values._gatewayClass -}}
+{{- end -}}
+
+{{- define "quickstart.selectGatewayClass" -}}
+{{- $accepted := list -}}
+{{- range $class := . -}}
+  {{- if eq $class.spec.controllerName "openshift.io/gateway-controller/v1" -}}
+    {{- range ($class.status | default dict).conditions -}}
+      {{- if and (eq .type "Accepted") (eq .status "True") -}}
+        {{- $accepted = append $accepted $class.metadata.name -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if has "openshift-default" $accepted -}}
+  openshift-default
+{{- else if eq (len $accepted) 1 -}}
+  {{- first $accepted -}}
 {{- else -}}
-{{- printf "%s:%s" $image.repository $image.tag -}}
+  {{- fail "Cannot select an accepted OpenShift GatewayClass. Run 'oc get gatewayclass' and set mcpGateway.gatewayClassName, or set mcpGateway.enabled=false for direct mode." -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "quickstart.gatewayHost" -}}
-{{- printf "%s-%s.%s.svc.cluster.local" (include "quickstart.gateway" .) .Values.mcpGateway.gatewayClassName .Release.Namespace -}}
+{{- printf "%s-%s.%s.svc.cluster.local" (include "quickstart.gateway" .) (include "quickstart.gatewayClass" .) .Release.Namespace -}}
 {{- end -}}
 
 {{/* Common labels */}}
@@ -93,10 +131,8 @@ the two get different passwords and Atryum can never authenticate.
 {{- if and .Values.atryum.route.enabled (not .Values.mcpGateway.enabled) -}}true{{- end -}}
 {{- end -}}
 
-{{/* Default the demo Route by deployment mode. Honor explicit true or false. */}}
 {{- define "quickstart.demoRouteEnabled" -}}
-{{- $enabled := .Values.demo.route.enabled -}}
-{{- if or $enabled (and (kindIs "invalid" $enabled) (not .Values.mcpGateway.enabled)) -}}true{{- end -}}
+{{- if .Values.demo.route.enabled -}}true{{- end -}}
 {{- end -}}
 
 {{/* Atryum's public base URL: explicit value > computed route host > in-cluster service. */}}

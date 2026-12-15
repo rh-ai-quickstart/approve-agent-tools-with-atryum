@@ -21,6 +21,17 @@ deployment:
     branch: main
 
   configurableValues:
+    - key: mcpGateway.enabled
+      label: Use OpenShift MCP Gateway
+      description: Requires the MCP Gateway Operator and a compatible GatewayClass. Disable for direct mode. Both modes keep the UIs private by default.
+      type: boolean
+      default: true
+      required: false
+    - key: mcpGateway.gatewayClassName
+      label: GatewayClass name
+      description: Leave empty to discover an accepted OpenShift class, or specify the class provided by your administrator.
+      type: string
+      required: false
     - key: model.api_key
       label: LLM API key
       description: OpenAI or OpenAI-compatible API key (powers the AI-evaluation judge and the demo agents).
