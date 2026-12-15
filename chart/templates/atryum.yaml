@@ -1,7 +1,10 @@
-{{- if and .Values.mlflow.deploy .Values.mlflow.tracesEndpoint }}
+{{- /* make configure reuses release values, which may predate MLflow support. */ -}}
+{{- $mlflow := .Values.mlflow | default dict -}}
+{{- $tracing := or $mlflow.deploy $mlflow.tracesEndpoint $mlflow.experimentId -}}
+{{- if and $mlflow.deploy $mlflow.tracesEndpoint }}
 {{- fail "Use either mlflow.deploy or mlflow.tracesEndpoint" }}
 {{- end }}
-{{- if and .Values.mlflow.tracesEndpoint (not (regexMatch "^https?://[^/?#[:space:]]+(/[^?#[:space:]]*)?/v1/traces$" .Values.mlflow.tracesEndpoint)) }}
+{{- if and $mlflow.tracesEndpoint (not (regexMatch "^https?://[^/?#[:space:]]+(/[^?#[:space:]]*)?/v1/traces$" $mlflow.tracesEndpoint)) }}
 {{- fail "mlflow.tracesEndpoint must be a full HTTP(S) URL ending in /v1/traces" }}
 {{- end }}
 apiVersion: v1
@@ -35,7 +38,7 @@ stringData:
 
     [auth_debug]
     skip_verify = false
-    {{- if or .Values.mlflow.deploy .Values.mlflow.tracesEndpoint .Values.mlflow.experimentId }}
+    {{- if $tracing }}
 
     [otel]
     enabled = true
@@ -43,17 +46,17 @@ stringData:
 
     [[otel.exporters]]
     name = "mlflow"
-    {{- if .Values.mlflow.deploy }}
+    {{- if $mlflow.deploy }}
     endpoint = {{ printf "http://%s:5000/v1/traces" (include "quickstart.mlflow" .) | quote }}
     {{- else }}
-    endpoint = {{ required "mlflow.tracesEndpoint must be the full MLflow OTLP traces URL" .Values.mlflow.tracesEndpoint | quote }}
+    endpoint = {{ required "mlflow.tracesEndpoint must be the full MLflow OTLP traces URL" $mlflow.tracesEndpoint | quote }}
     {{- end }}
 
     [otel.exporters.headers]
-    {{- if .Values.mlflow.deploy }}
-    "x-mlflow-experiment-id" = {{ .Values.mlflow.experimentId | default "0" | toString | quote }}
+    {{- if $mlflow.deploy }}
+    "x-mlflow-experiment-id" = {{ $mlflow.experimentId | default "0" | toString | quote }}
     {{- else }}
-    "x-mlflow-experiment-id" = {{ required "mlflow.experimentId is required" .Values.mlflow.experimentId | toString | quote }}
+    "x-mlflow-experiment-id" = {{ required "mlflow.experimentId is required" $mlflow.experimentId | toString | quote }}
     {{- end }}
     {{- end }}
 ---
@@ -92,8 +95,8 @@ spec:
         app.kubernetes.io/component: api
         {{- include "quickstart.labels" . | nindent 8 }}
       annotations:
-        {{- if or .Values.mlflow.deploy .Values.mlflow.tracesEndpoint .Values.mlflow.experimentId }}
-        checksum/mlflow: {{ toJson .Values.mlflow | sha256sum }}
+        {{- if $tracing }}
+        checksum/mlflow: {{ toJson $mlflow | sha256sum }}
         {{- end }}
         # Restart Atryum when its config changes.
         checksum/config: {{ printf "%s|%s" (include "quickstart.atryumPublicURL" .) (include "quickstart.postgresPassword" .) | sha256sum }}

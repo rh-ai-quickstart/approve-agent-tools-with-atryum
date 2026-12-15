@@ -246,27 +246,36 @@ make logs-configure
 
 ### MLflow tracing
 
-Enable the bundled MLflow server when installing the quick start.
-
-```bash
-make install HELM_ARGS='--set mlflow.deploy=true'
-```
-
-To enable it on an existing release, use Helm 3.14 or later to carry forward
-the release's configuration and pick up the chart's MLflow defaults.
+For a new direct install, enable the bundled MLflow server with the following
+command.
 
 ```bash
 NS=atryum-quickstart
+make install NAMESPACE="$NS" HELM_ARGS='--set mlflow.deploy=true'
+```
+
+For a new [MCP Gateway](#openshift-mcp-gateway) install, use the project and
+GatewayClass from that section and enable both options together.
+
+```bash
+make install NAMESPACE="$NS" \
+  HELM_ARGS="--set mcpGateway.enabled=true --set mcpGateway.gatewayClassName=$GATEWAY_CLASS --set mlflow.deploy=true"
+```
+
+For an existing release, set `NS` to its project. Use Helm 3.14 or later to
+preserve the release's settings, including any GatewayClass override, and
+pick up the chart's MLflow defaults.
+
+```bash
 helm upgrade quickstart ./chart -n "$NS" --reset-then-reuse-values \
   --set mlflow.deploy=true --set-string atryum.image.tag=0.10.0
+make wait NAMESPACE="$NS"
 ```
 
 Run the Treasury demo from the [walkthrough](#walkthrough), then open the
 MLflow UI.
 
 ```bash
-NS=atryum-quickstart
-oc rollout status -n "$NS" deployment/quickstart-mlflow
 oc port-forward -n "$NS" svc/quickstart-mlflow 5000:5000
 ```
 
@@ -280,8 +289,9 @@ separate client instrumentation.
 The bundled service is private and stores traces in SQLite on an MLflow PVC.
 Set `mlflow.storageClassName` to override the storage class. Otherwise it uses
 the PostgreSQL storage class if set or the cluster default. The installer
-needs permission to manage NetworkPolicies in the project. Keep passing
-`--set mlflow.deploy=true` in `HELM_ARGS` when re-running `make install`.
+needs permission to manage NetworkPolicies in the project. When re-running
+`make install`, keep `--set mlflow.deploy=true` and any Gateway settings
+together in `HELM_ARGS`.
 
 The Helm release owns the bundled MLflow PVC. Helm deletes the claim on
 `helm uninstall` or when the bundled receiver is disabled during an upgrade.

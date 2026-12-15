@@ -102,7 +102,7 @@ configure: env-verify ## Re-run the configuration Job (re-seeds agents, charters
 		$(HELM_MODEL_SETS))
 	@$(MAKE) logs-configure
 
-wait: ## Wait for Atryum, the demo, and any enabled MCP Gateway and MLflow deployments
+wait: ## Wait for Atryum, the demo, and optional MCP Gateway and MLflow deployments
 	@oc rollout status deploy/$(RELEASE)-atryum -n "$(NAMESPACE)"
 	@oc rollout status deploy/$(RELEASE)-demos -n "$(NAMESPACE)" 2>/dev/null || true
 	@oc wait --for=condition=complete job/$(RELEASE)-configure -n "$(NAMESPACE)" --timeout=600s 2>/dev/null || true

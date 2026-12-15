@@ -1,4 +1,4 @@
-{{- if .Values.mlflow.deploy }}
+{{- if and .Values.mlflow .Values.mlflow.deploy }}
 {{- $name := include "quickstart.mlflow" . }}
 apiVersion: v1
 kind: PersistentVolumeClaim
