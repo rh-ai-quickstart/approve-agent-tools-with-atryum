@@ -3,6 +3,7 @@
 {{- define "quickstart.postgres" -}}{{ .Release.Name }}-postgres{{- end -}}
 {{- define "quickstart.demo" -}}{{ .Release.Name }}-demos{{- end -}}
 {{- define "quickstart.gateway" -}}{{ .Release.Name }}-mcp{{- end -}}
+{{- define "quickstart.mlflow" -}}{{ .Release.Name }}-mlflow{{- end -}}
 
 {{/* Keep direct installs and custom image tags independent of the gateway pin. */}}
 {{- define "quickstart.demoImage" -}}
