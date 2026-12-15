@@ -14,6 +14,7 @@ Put a governance gateway between AI agents and their tools: every action is appr
 - [Deploy](#deploy)
   - [Prerequisites](#prerequisites)
   - [Installation](#installation)
+  - [OpenShift MCP Gateway](#openshift-mcp-gateway)
   - [Validating the deployment](#validating-the-deployment)
   - [Walkthrough](#walkthrough)
   - [Delete](#delete)
@@ -59,11 +60,19 @@ No GPU is required — the LLM is consumed as a service (OpenAI or any OpenAI-co
 
 ### Required user permissions
 
-Any user who can:
-- create a project/namespace (or be given one)
-- deploy applications via Helm (Deployments, Services, Secrets, ConfigMaps, Jobs, PVCs, Routes)
+The default install needs access to a project and permission to manage
+Deployments, Services, Secrets, ConfigMaps, Jobs, Pods, PVCs, and Routes in
+that project. These are project-level permissions.
 
-No cluster admin access is required. (The Makefile auto-detects the cluster's apps domain via `oc get ingresses.config/cluster`, which most users can read; if not, Routes still work with auto-assigned hosts.)
+In [MCP Gateway mode](#openshift-mcp-gateway), the installer also needs permission
+to manage Gateways, HTTPRoutes, MCPGatewayExtensions, MCPServerRegistrations,
+and NetworkPolicies in the project. Ask your platform administrator to confirm
+that the MCP Gateway Operator watches the project and that the cluster has a
+compatible GatewayClass and Service Mesh with EnvoyFilter support.
+
+The Makefile tries to detect the cluster's apps domain with
+`oc get ingresses.config/cluster`. If that read is unavailable, OpenShift
+assigns the Route hosts.
 
 ## Deploy
 
@@ -112,21 +121,100 @@ helm install quickstart ./chart --namespace ${PROJECT} \
 
 </details>
 
-#### Testing model access (before deploying)
+### OpenShift MCP Gateway
 
-You can verify your endpoint is reachable **before** installing the chart:
+Use a dedicated OpenShift project watched by the Red Hat Connectivity Link MCP
+Gateway Operator (preview channel, 0.7.x API). Each project supports one
+`MCPGatewayExtension`. The GatewayClass must support HTTPRoute query parameter
+matching and URL rewrites. See the [Red Hat installation guide](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.4/html/install_the_mcp_gateway/mcp-gateway-install).
+
+Before installing, check which GatewayClasses your cluster accepts.
 
 ```bash
-oc run test-model-access --rm -it --restart=Never \
-  --image=registry.access.redhat.com/ubi9/ubi-minimal:latest \
-  -- /bin/sh -c 'curl -sf --max-time 10 \
-    -H "Authorization: Bearer YOUR_API_KEY" \
-    -H "Content-Type: application/json" \
-    -d "{\"model\": \"YOUR_MODEL_NAME\", \"messages\": [{\"role\": \"user\", \"content\": \"Say hello in one word.\"}], \"max_tokens\": 10}" \
-    "YOUR_MODEL_ENDPOINT/v1/chat/completions" && echo "" && echo "SUCCESS" || echo "FAILED"'
+oc get gatewayclass
 ```
 
-The same check ships as a Helm test: `helm test quickstart --namespace atryum-quickstart` (runs when `model.endpoint` is set).
+Choose an accepted class managed by `openshift.io/gateway-controller/v1`.
+The chart defaults to `openshift-default`. Some OpenShift AI clusters provide
+only `data-science-gateway-class`. If you can't list classes, ask your platform
+administrator for the name. The chart uses it for both the Gateway and the
+Service hostname in the MCP URLs.
+
+Set the model credential in `.env` and set `GATEWAY_CLASS` to the name from
+your cluster.
+
+```bash
+NS=atryum-gateway-dev
+GATEWAY_CLASS=data-science-gateway-class
+make install NAMESPACE="$NS" \
+  HELM_ARGS="--set mcpGateway.enabled=true --set mcpGateway.gatewayClassName=$GATEWAY_CLASS"
+oc get httproute,mcpsr -n "$NS"
+helm test quickstart -n "$NS"
+```
+
+`make install` waits for the Gateway, both server registrations and the broker
+deployment. If you installed with Helm, run `make wait NAMESPACE="$NS"` before
+starting the demos. If the Gateway stays unaccepted, check that
+`mcpGateway.gatewayClassName` matches an available class.
+
+Gateway mode pins the default demo image to the digest in
+[`demo.image.digest`](chart/values.yaml). To use a tagged release instead,
+set `demo.image.tag` to that release. To pin a custom image by digest, set
+`demo.image.tag` to `""` and provide the image's digest.
+
+Both applications run with their published entrypoints. One ClusterIP Gateway
+has two listeners so Atryum can evaluate each call before the broker routes it.
+
+1. Both demos use the same `/mcp` URL on port 8081. The agent HTTPRoute matches
+   the demo's `agent_id` against the six seeded IDs and rewrites the path to
+   `/mcp/finance` or `/mcp/gdpr`, preserving the query string for Atryum.
+2. Atryum applies the agent's charter and rules. For discovery and approved
+   calls, it connects to the operator's `mcp-gateway-route` at `:8080/mcp`.
+   The two servers use distinct tool names, so the demo prompts and Atryum
+   rules can use the original names.
+3. The seed Job configures Atryum to send `X-Atryum-Server` on each upstream
+   request. The two backend HTTPRoutes use internal `.mcp.invalid` hostnames
+   and require this header to match the target server before forwarding to
+   the mock tools on port 8001. Network policies block direct access from
+   the dashboard to the internal listener and Atryum's operator API.
+
+**Tool visibility in this demo.** Every agent's `tools/list` includes the
+Finance and GDPR tools plus Atryum's own tools. For example, the Treasury
+agent also sees `erase_data`. This adds tokens to the model's prompt and can
+affect tool selection. Atryum checks calls against the agent's rules, and
+the backend routes reject requests for the wrong server.
+
+Agent IDs are self-reported routing hints. For production, authenticate
+callers (for example, with Atryum's `[[auth]]` configuration) and scope tool
+discovery and execution to the authenticated identity.
+
+In direct mode, the dashboard uses `ATRYUM_BASE` and Atryum connects directly
+to the mock servers.
+
+Gateway mode keeps both OpenShift Routes off by default. Set
+`demo.route.enabled=true` to expose just the dashboard. If you upgrade with
+`--reuse-values` and want to close a previously enabled dashboard Route, set
+`demo.route.enabled=false` explicitly. The `atryum.route.enabled` setting only
+applies in direct mode. In Gateway mode, use the port forward below for the
+Atryum UI.
+
+In separate terminals, open the dashboard and Atryum UI using port forwards:
+
+```bash
+oc port-forward -n "$NS" svc/quickstart-demos 8000:8000
+oc port-forward -n "$NS" svc/quickstart-atryum 8080:8080
+```
+
+Open `http://localhost:8000/finance` or `http://localhost:8000/gdpr`, and use
+`http://localhost:8080/ui/` to review Atryum invocations. Verify the audit entry
+contains the expected agent and tool, and that denied calls do not execute.
+
+### Testing model access
+
+After installing, run `helm test quickstart --namespace atryum-quickstart`
+with the deployed namespace. When `model.endpoint` is set, the test reads
+the model credentials from the release's Kubernetes Secret. It reports the
+endpoint response status without printing its response body or the key.
 
 ### Validating the deployment
 
@@ -196,7 +284,7 @@ The demo agents' source lives in its own repository and ships as the [`validmind
 
 ## Technical details
 
-- **Integration mode**: this quickstart uses Atryum as an **MCP proxy** — one of its three integration modes (MCP proxy, harness permission check, orchestration control). The demo agents connect to `/mcp/finance` and `/mcp/gdpr` with an `agent_id` that resolves their Atryum agent record; Atryum forwards `tools/list` transparently and intercepts every `tools/call`.
+- **Integration mode**: this quickstart uses Atryum as an **MCP proxy**. The agents reach `/mcp/finance` or `/mcp/gdpr` directly or through the [OpenShift MCP Gateway](#openshift-mcp-gateway). Atryum uses `agent_id` to resolve the agent record, annotates `tools/list` with the applicable rules, and intercepts every `tools/call`.
 - **Decision layers, as seeded** (first match wins): **static rules** auto-approve read-only tools in-process (~1 ms, no model call) → **AI evaluation** judges state-changing tools against the calling agent's charter, returning a decision with confidence and reasoning → a blanket **human approval** fallback holds anything unmatched. AI evaluation **fails closed** to human approval if the judge LLM is unreachable. A judge check runs alongside a multi-second agent reasoning turn, so the overhead is a fraction of a step the loop already pays for.
 - **Latency**: the vast majority of calls resolve on the static-rule path with no model call; only forwarded calls pay for the judge.
 - **Charters** come from a ValidMind AI-governance organization template (the same text a governed org would sync from ValidMind); here they're seeded directly onto Atryum agent records, so no ValidMind connection is needed.

@@ -7,9 +7,10 @@ SHELL := /bin/bash
 CHART_DIR ?= ./chart
 RELEASE   ?= quickstart
 NAMESPACE ?= atryum-quickstart
+HELM_ARGS ?=
 
 ATRYUM_IMAGE ?= validmind/atryum
-ATRYUM_TAG   ?= latest
+ATRYUM_TAG   ?= 0.10.0
 DEMO_IMAGE   ?= validmind/atryum-finance-demo
 DEMO_TAG     ?= latest
 
@@ -90,7 +91,7 @@ install: env-verify namespace ## Install Atryum + demo and seed agents, charters
 	@$(call with_env,helm upgrade --install "$(RELEASE)" "$(CHART_DIR)" \
 		--namespace "$(NAMESPACE)" \
 		--create-namespace \
-		$(HELM_SETS))
+		$(HELM_SETS) $(HELM_ARGS))
 	@$(MAKE) wait
 	@$(MAKE) urls
 
@@ -101,10 +102,19 @@ configure: env-verify ## Re-run the configuration Job (re-seeds agents, charters
 		$(HELM_MODEL_SETS))
 	@$(MAKE) logs-configure
 
-wait: ## Wait until Atryum and the demo are ready
+wait: ## Wait for Atryum, the demo, and the optional MCP Gateway
 	@oc rollout status deploy/$(RELEASE)-atryum -n "$(NAMESPACE)"
 	@oc rollout status deploy/$(RELEASE)-demos -n "$(NAMESPACE)" 2>/dev/null || true
 	@oc wait --for=condition=complete job/$(RELEASE)-configure -n "$(NAMESPACE)" --timeout=600s 2>/dev/null || true
+	@# Check a chart-owned ConfigMap so direct installs don't require the Gateway APIs.
+	@# The Operator creates deployment/mcp-gateway. It can become available after the registrations.
+	@gateway=$$(oc get configmap/$(RELEASE)-mcp-service -n "$(NAMESPACE)" --ignore-not-found -o name) && \
+		if [[ -n "$$gateway" ]]; then \
+			oc wait -n "$(NAMESPACE)" --for=condition=Programmed gateway.gateway.networking.k8s.io/$(RELEASE)-mcp --timeout=180s && \
+			oc wait -n "$(NAMESPACE)" --for=condition=Ready mcpgatewayextension/$(RELEASE)-mcp --timeout=180s && \
+			oc wait -n "$(NAMESPACE)" --for=condition=Ready mcpsr -l app.kubernetes.io/instance=$(RELEASE) --timeout=180s && \
+			oc rollout status -n "$(NAMESPACE)" deployment/mcp-gateway --timeout=180s; \
+		fi
 
 ##@ Operate
 
@@ -129,7 +139,7 @@ lint: ## helm lint the chart
 template: env-check ## Render the chart locally for inspection
 	@$(call with_env,helm template "$(RELEASE)" "$(CHART_DIR)" \
 		--namespace "$(NAMESPACE)" \
-		$(HELM_SETS))
+		$(HELM_SETS) $(HELM_ARGS))
 
 ##@ Uninstall
 

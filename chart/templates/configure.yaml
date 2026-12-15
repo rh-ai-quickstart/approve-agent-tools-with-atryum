@@ -52,8 +52,13 @@ spec:
           env:
             - name: ATRYUM_URL
               value: "http://{{ include "quickstart.atryum" . }}:8080"
+            {{- if .Values.mcpGateway.enabled }}
+            - name: MCP_GATEWAY_URL
+              value: {{ printf "http://%s:8080/mcp" (include "quickstart.gatewayHost" .) | quote }}
+            {{- else }}
             - name: DEMO_MCP_BASE
               value: "http://{{ include "quickstart.demo" . }}:8001"
+            {{- end }}
             - name: LLM_PROVIDER
               value: {{ include "quickstart.modelProvider" . | quote }}
             - name: LLM_BASE_URL

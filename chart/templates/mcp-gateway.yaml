@@ -1,0 +1,237 @@
+{{- if .Values.mcpGateway.enabled }}
+{{- if not (and .Values.demo.enabled .Values.configure.enabled) }}
+{{- fail "mcpGateway.enabled requires both demo.enabled and configure.enabled" }}
+{{- end }}
+{{- $seed := .Files.Get "files/seed.json" | fromJson }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "quickstart.gateway" . }}-service
+  labels:
+    app.kubernetes.io/name: {{ include "quickstart.gateway" . }}-service
+    {{- include "quickstart.labels" . | nindent 4 }}
+data:
+  service: |
+    spec:
+      type: ClusterIP
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ include "quickstart.gateway" . }}
+  labels:
+    app.kubernetes.io/name: {{ include "quickstart.gateway" . }}
+    {{- include "quickstart.labels" . | nindent 4 }}
+spec:
+  gatewayClassName: {{ .Values.mcpGateway.gatewayClassName | quote }}
+  infrastructure:
+    parametersRef:
+      group: ""
+      kind: ConfigMap
+      name: {{ include "quickstart.gateway" . }}-service
+  listeners:
+    # Preserve the demo's agent_id query until Atryum makes its decision.
+    - name: agents
+      protocol: HTTP
+      port: 8081
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: mcp
+      protocol: HTTP
+      port: 8080
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: mcp.kuadrant.io/v1alpha1
+kind: MCPGatewayExtension
+metadata:
+  name: {{ include "quickstart.gateway" . }}
+  labels:
+    app.kubernetes.io/name: {{ include "quickstart.gateway" . }}
+    {{- include "quickstart.labels" . | nindent 4 }}
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: {{ include "quickstart.gateway" . }}
+    namespace: {{ .Release.Namespace }}
+    sectionName: mcp
+  publicHost: {{ include "quickstart.gatewayHost" . | quote }}
+  privateHost: {{ printf "%s:8080" (include "quickstart.gatewayHost" .) | quote }}
+  # Only the internal listener runs the MCP broker.
+  httpRouteManagement: Enabled
+  backendPingIntervalSeconds: 10
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "quickstart.gateway" . }}-agents
+  labels:
+    app.kubernetes.io/name: {{ include "quickstart.gateway" . }}-agents
+    {{- include "quickstart.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ include "quickstart.gateway" . }}
+      sectionName: agents
+  hostnames:
+    - {{ include "quickstart.gatewayHost" . | quote }}
+  rules:
+    {{- range $server := $seed.servers }}
+    - matches:
+        {{- range $agent := $seed.agents }}
+        {{- if has $server.name $agent.tags }}
+        {{- range $id := $agent.agent_ids }}
+        - path:
+            type: Exact
+            value: /mcp
+          queryParams:
+            - name: agent_id
+              value: {{ $id | quote }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: {{ $server.path }}
+      backendRefs:
+        - name: {{ include "quickstart.atryum" $ }}
+          port: 8080
+      timeouts:
+        request: 0s
+    {{- end }}
+{{- range $server := $seed.servers }}
+{{- $route := printf "%s-%s" (include "quickstart.gateway" $) $server.name }}
+{{- $path := printf "%s/" $server.path }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $route }}
+  labels:
+    app.kubernetes.io/name: {{ $route }}
+    {{- include "quickstart.labels" $ | nindent 4 }}
+spec:
+  parentRefs:
+    - name: {{ include "quickstart.gateway" $ }}
+      sectionName: mcp
+  hostnames:
+    - {{ printf "%s-%s.%s.mcp.invalid" $.Release.Name $server.name $.Release.Namespace | quote }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: {{ $path }}
+          headers:
+            - name: X-Atryum-Server
+              value: {{ $server.name | quote }}
+      backendRefs:
+        - name: {{ include "quickstart.demo" $ }}
+          port: 8001
+      timeouts:
+        request: 0s
+---
+apiVersion: mcp.kuadrant.io/v1alpha1
+kind: MCPServerRegistration
+metadata:
+  # Use new registrations on upgrade because the old prefixes are immutable.
+  name: {{ $route }}-tools
+  labels:
+    app.kubernetes.io/name: {{ $route }}-tools
+    {{- include "quickstart.labels" $ | nindent 4 }}
+spec:
+  # The demo backends have disjoint tool names. Preserve them for the rules.
+  # FastMCP redirects paths without a trailing slash to the synthetic host.
+  path: {{ $path }}
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: {{ $route }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "quickstart.gateway" . }}-atryum-ingress
+  labels:
+    app.kubernetes.io/name: {{ include "quickstart.gateway" . }}-atryum-ingress
+    {{- include "quickstart.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "quickstart.atryum" . }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Release.Name }}-configure
+        - podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: {{ include "quickstart.gateway" . }}
+      ports:
+        - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "quickstart.gateway" . }}-demo-ingress
+  labels:
+    app.kubernetes.io/name: {{ include "quickstart.gateway" . }}-demo-ingress
+    {{- include "quickstart.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "quickstart.demo" . }}
+  policyTypes: [Ingress]
+  ingress:
+    {{- if include "quickstart.demoRouteEnabled" . }}
+    - ports:
+        - port: 8000
+    {{- end }}
+    - from:
+        - podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: {{ include "quickstart.gateway" . }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-gateway
+              app.kubernetes.io/managed-by: mcp-gateway-controller
+      ports:
+        - port: 8001
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "quickstart.gateway" . }}-listener-ingress
+  labels:
+    app.kubernetes.io/name: {{ include "quickstart.gateway" . }}-listener-ingress
+    {{- include "quickstart.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: {{ include "quickstart.gateway" . }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "quickstart.demo" . }}
+      ports:
+        - port: 8081
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "quickstart.atryum" . }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mcp-gateway
+              app.kubernetes.io/managed-by: mcp-gateway-controller
+      ports:
+        - port: 8080
+{{- end }}

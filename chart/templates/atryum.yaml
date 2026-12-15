@@ -112,7 +112,7 @@ spec:
             # 0440, not 0400: secret files are root-owned and OpenShift runs the
             # container as a random UID in the root group — group-read required.
             defaultMode: 0440
-{{- if .Values.atryum.route.enabled }}
+{{- if include "quickstart.atryumRouteEnabled" . }}
 ---
 apiVersion: route.openshift.io/v1
 kind: Route

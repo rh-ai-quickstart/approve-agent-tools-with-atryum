@@ -2,6 +2,22 @@
 {{- define "quickstart.atryum" -}}{{ .Release.Name }}-atryum{{- end -}}
 {{- define "quickstart.postgres" -}}{{ .Release.Name }}-postgres{{- end -}}
 {{- define "quickstart.demo" -}}{{ .Release.Name }}-demos{{- end -}}
+{{- define "quickstart.gateway" -}}{{ .Release.Name }}-mcp{{- end -}}
+
+{{/* Keep direct installs and custom image tags independent of the gateway pin. */}}
+{{- define "quickstart.demoImage" -}}
+{{- $image := .Values.demo.image -}}
+{{- $pinGatewayDemo := and .Values.mcpGateway.enabled (eq $image.repository "validmind/atryum-finance-demo") (eq $image.tag "latest") -}}
+{{- if and $image.digest (or $pinGatewayDemo (not $image.tag)) -}}
+{{- printf "%s@%s" $image.repository $image.digest -}}
+{{- else -}}
+{{- printf "%s:%s" $image.repository $image.tag -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "quickstart.gatewayHost" -}}
+{{- printf "%s-%s.%s.svc.cluster.local" (include "quickstart.gateway" .) .Values.mcpGateway.gatewayClassName .Release.Namespace -}}
+{{- end -}}
 
 {{/* Common labels */}}
 {{- define "quickstart.labels" -}}
@@ -72,11 +88,22 @@ the two get different passwords and Atryum can never authenticate.
 {{- end -}}
 {{- end -}}
 
+{{/* Atryum's operator API stays internal in Gateway mode. */}}
+{{- define "quickstart.atryumRouteEnabled" -}}
+{{- if and .Values.atryum.route.enabled (not .Values.mcpGateway.enabled) -}}true{{- end -}}
+{{- end -}}
+
+{{/* Default the demo Route by deployment mode. Honor explicit true or false. */}}
+{{- define "quickstart.demoRouteEnabled" -}}
+{{- $enabled := .Values.demo.route.enabled -}}
+{{- if or $enabled (and (kindIs "invalid" $enabled) (not .Values.mcpGateway.enabled)) -}}true{{- end -}}
+{{- end -}}
+
 {{/* Atryum's public base URL: explicit value > computed route host > in-cluster service. */}}
 {{- define "quickstart.atryumPublicURL" -}}
 {{- if .Values.atryum.publicBaseUrl -}}
 {{- .Values.atryum.publicBaseUrl -}}
-{{- else if (include "quickstart.atryumHost" .) -}}
+{{- else if and (include "quickstart.atryumRouteEnabled" .) (include "quickstart.atryumHost" .) -}}
 {{- printf "https://%s" (include "quickstart.atryumHost" .) -}}
 {{- else -}}
 {{- printf "http://%s:8080" (include "quickstart.atryum" .) -}}
