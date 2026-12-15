@@ -63,9 +63,9 @@ the Gateway proxy and MCP broker.
 ### Minimum software requirements
 
 - OpenShift 4.14 or later with a default StorageClass
-- For the default install, a project watched by the [MCP Gateway Operator](#openshift-mcp-gateway), a compatible GatewayClass, and Service Mesh with EnvoyFilter support
-- For direct mode, the OpenShift Route API if you want public URLs
-- No OpenShift AI dependency — optional: point `model.endpoint` at an OpenShift AI model server instead of OpenAI
+- The default install requires a project watched by the [MCP Gateway Operator](#openshift-mcp-gateway) and a compatible GatewayClass provided by Red Hat OpenShift Service Mesh 3 with EnvoyFilter support. OpenShift AI clusters can provide the `data-science-gateway-class`.
+- Direct mode uses the base OpenShift and storage requirements above. Either mode can use an OpenShift AI model server by setting `model.endpoint`.
+- The OpenShift Route API is required for optional public URLs in either mode
 - `oc` CLI 4.14+, `helm` 3.12+, `make`
 
 ### Required user permissions
@@ -116,8 +116,9 @@ NS=atryum-quickstart
 make install NAMESPACE="$NS"
 ```
 
-The default release is `quickstart`. Both UIs are private. Run the two
-port-forward commands printed by `make install` in separate terminals.
+The default release is `quickstart`. Both UIs are private by default in
+Gateway and direct mode. Run the two port-forward commands printed by
+`make install` in separate terminals.
 
 **Direct mode.** If the cluster lacks the gateway prerequisites, connect
 the agents directly to Atryum by opting out explicitly.
@@ -126,10 +127,12 @@ the agents directly to Atryum by opting out explicitly.
 make install NAMESPACE="$NS" HELM_ARGS='--set mcpGateway.enabled=false'
 ```
 
-Direct mode creates public Routes for both UIs by default. The demo has
-no authentication. To keep it private, also pass `--set demo.route.enabled=false`
-and `--set atryum.route.enabled=false` in `HELM_ARGS`. Keep your mode and
-Route flags when rerunning `make install`.
+For a demo cluster with trusted users, set `demo.route.enabled=true` in
+`HELM_ARGS` to publish the dashboard in either mode. In direct mode you
+can set `atryum.route.enabled=true` to publish Atryum, including its
+unauthenticated operator API. `make urls` prints Route URLs for the
+services you expose and port-forward commands for the private services.
+Include your mode and Route settings when rerunning `make install`.
 
 <details>
 <summary>Prefer plain Helm? (what the Makefile runs)</summary>
@@ -154,6 +157,41 @@ Use a dedicated OpenShift project watched by the Red Hat Connectivity Link MCP
 Gateway Operator (preview channel, 0.7.x API). Each project supports one
 `MCPGatewayExtension`. The GatewayClass must support HTTPRoute query parameter
 matching and URL rewrites. See the [Red Hat installation guide](https://docs.redhat.com/en/documentation/red_hat_connectivity_link/1.4/html/install_the_mcp_gateway/mcp-gateway-install).
+
+For a new project, a cluster administrator can install the Operator through
+Operator Lifecycle Manager. Use this project name when installing the chart.
+
+```bash
+NS=atryum-quickstart
+oc new-project "$NS"
+oc apply -f - <<EOF
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: mcp-gateway
+  namespace: $NS
+spec:
+  targetNamespaces:
+    - $NS
+---
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: mcp-gateway
+  namespace: $NS
+spec:
+  channel: preview
+  name: mcp-gateway
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+EOF
+oc get csv -n "$NS" -w
+```
+
+Wait for the MCP Gateway ClusterServiceVersion (CSV) to reach `Succeeded`.
+The Authorino, DNS, Limitador, and RHCL dependency CSVs can show `Failed`
+because they require a wider OperatorGroup scope. Those scope failures are
+expected for this project-scoped demo.
 
 During a live install, Helm checks for the Gateway and MCP APIs and selects
 an accepted class managed by `openshift.io/gateway-controller/v1`. It prefers
@@ -186,7 +224,8 @@ watches the project with your administrator.
 Both modes use `validmind/atryum-finance-demo:0.2.0`. To pin a custom image
 by digest, clear `demo.image.tag` and set `demo.image.digest`. When upgrading
 with `--reuse-values`, explicitly set `demo.image.tag=0.2.0` and
-`mcpGateway.enabled=true` to replace older saved defaults.
+`mcpGateway.enabled=true` to replace older saved defaults. To keep both UIs
+private, also set `demo.route.enabled=false` and `atryum.route.enabled=false`.
 
 Both applications run with their published entrypoints. One ClusterIP Gateway
 has two listeners so Atryum can evaluate each call before the broker routes it.
@@ -217,14 +256,8 @@ discovery and execution to the authenticated identity.
 In direct mode, the dashboard uses `ATRYUM_BASE` and Atryum connects directly
 to the mock servers.
 
-Gateway mode keeps both OpenShift Routes off by default. Set
-`demo.route.enabled=true` to expose just the dashboard. If you upgrade with
-`--reuse-values` and want to close a previously enabled dashboard Route, set
-`demo.route.enabled=false` explicitly. The `atryum.route.enabled` setting only
-applies in direct mode. In Gateway mode, use the port forward below for the
-Atryum UI.
-
-In separate terminals, open the dashboard and Atryum UI using port forwards:
+For the default private UIs, run the commands printed by `make urls` in
+separate terminals. For a release named `quickstart`, use the following.
 
 ```bash
 oc port-forward -n "$NS" svc/quickstart-demos 8000:8000
@@ -241,15 +274,26 @@ After installing, run `helm test quickstart --namespace atryum-quickstart`
 with the deployed namespace. When `model.endpoint` is set, the test reads
 the model credentials from the release's Kubernetes Secret. It reports the
 endpoint response status without printing its response body or the key.
+For direct OpenAI access with an empty `model.endpoint`, Helm reports
+`TEST SUITE: None` because the model-access test is omitted.
 
 ### Validating the deployment
 
 1. Check that the deployments are ready and the seed Job completed.
 ```bash
 make status NAMESPACE="$NS"
-oc get httproute,mcpsr -n "$NS"  # Gateway mode only
+oc get gateway,mcpgatewayextension,httproute,mcpsr -n "$NS"  # Gateway mode only
 ```
-Expected: `quickstart-atryum`, `quickstart-postgres`, and `quickstart-demos` pods `Running`; job `quickstart-configure` `Complete`.
+
+The `quickstart-atryum`, `quickstart-postgres`, and `quickstart-demos` pods
+should be running and the `quickstart-configure` Job should show `Complete`.
+Atryum can restart a few times while PostgreSQL becomes ready, so an early
+`make status` can briefly show `CrashLoopBackOff`. `make install` waits for
+Atryum's rollout.
+
+Gateway mode also starts the `mcp-gateway-controller`, `mcp-gateway`, and
+`quickstart-mcp-<gatewayclass>` pods. Check that the Gateway is `Programmed`
+and the MCP gateway extension and server registrations are `Ready`.
 
 2. Print the URLs and any required port-forward commands.
 ```bash
@@ -264,10 +308,10 @@ make logs-configure NAMESPACE="$NS"
 ### Walkthrough
 
 1. Open the **demo dashboard** URL, pick the **AP / Treasury Disbursement Agent**, and run it.
-2. The agent tries to pay every pending invoice. Watch the stream span all four outcomes: reads are **auto-approved** by static rules; small payments to verified payees are **AI-approved** against the agent's charter; large payments are held for **human approval**; payments to sanctioned accounts are **denied**.
-3. Open the **Atryum UI** → **Invocations** to see every decision with its confidence and reasoning; approve or deny anything held for a human, then re-run the agent.
+2. The agent tries to pay every pending invoice. Static rules **auto-approve** reads, and the judge can **AI-approve** small payments to verified payees. The stream pauses when the $18,500 payment is held for **human approval**.
+3. In the **Atryum UI** under **Invocations**, open the pending `pay_invoice` and approve or deny it. The agent resumes and proceeds to the sanctioned payment attempt, which is **denied**. You can inspect the confidence and reasoning for each decision.
 4. **Rules** shows the seeded tiers; **Agents** shows each agent's charter — the plain-language constitution the judge enforces. Edit a charter and re-run to see decisions change.
-5. Try the GDPR demo at the dashboard's `/gdpr` path: erasure under legal hold gets denied, consent withdrawal sails through.
+5. Try the GDPR demo at the dashboard's `/gdpr` path. Calls to `export_data`, `rectify_data`, and `withdraw_consent` are held for human review because the seeded charters use different names for those tools. Approve or deny the held call in **Invocations**.
 6. `make configure` re-applies the original seed at any time (idempotent).
 
 ### Delete
@@ -291,12 +335,14 @@ make cleanup-namespace     # or: oc delete project atryum-quickstart
 ├── quickstart.yaml           # Publication metadata
 ├── chart/                    # Helm chart
 │   ├── Chart.yaml
-│   ├── values.yaml           # model.*, atryum, postgres, demo, configure
+│   ├── values.yaml           # model.*, mcpGateway, atryum, postgres, demo, configure
 │   ├── templates/            # Atryum, PostgreSQL, demo, Routes, seed Job, helm test
+│   │   └── mcp-gateway.yaml  # Gateway, MCP registrations, and network policies
 │   └── files/
 │       ├── seed.json         # 6 agents + charters, MCP servers, rule tiers
 │       └── configure.py      # Idempotent seeding via Atryum's REST API
 ├── docs/images/              # Architecture diagram
+├── tests/                    # Offline Helm rendering tests
 └── README.md
 ```
 

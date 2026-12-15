@@ -23,7 +23,7 @@ deployment:
   configurableValues:
     - key: mcpGateway.enabled
       label: Use OpenShift MCP Gateway
-      description: Requires the MCP Gateway Operator and a compatible GatewayClass. Disable for direct mode, which exposes both UIs by default.
+      description: Requires the MCP Gateway Operator and a compatible GatewayClass. Disable for direct mode. Both modes keep the UIs private by default.
       type: boolean
       default: true
       required: false

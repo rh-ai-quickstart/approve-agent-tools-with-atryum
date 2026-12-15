@@ -44,8 +44,8 @@ atryum:
   # Override Atryum's public URL outright (takes precedence over clusterDomain).
   publicBaseUrl: ""
   route:
-    # Applies to the direct deployment only. Gateway mode keeps Atryum internal.
-    enabled: true
+    # Set true to publish the Atryum UI and operator API in direct mode.
+    enabled: false
     host: ""
   resources:
     requests:
@@ -79,11 +79,10 @@ demo:
     tag: "0.2.0"
     # To pin a custom image by digest, clear tag and set digest.
     digest: ""
-    pullPolicy: Always
+    pullPolicy: IfNotPresent
   route:
-    # null enables the dashboard Route in direct mode and disables it in
-    # Gateway mode. Set true or false to override.
-    enabled: null
+    # Set true to publish the demo dashboard Route in either mode.
+    enabled: false
     host: ""
   resources:
     requests:

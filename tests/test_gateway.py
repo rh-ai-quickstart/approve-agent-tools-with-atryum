@@ -42,7 +42,10 @@ class GatewayTests(unittest.TestCase):
             ("data-science-gateway-class", ["--set", "mcpGateway.gatewayClassName=data-science-gateway-class"]),
         ]:
             manifest = self.render(*flags)
-            self.assertIn('image: "validmind/atryum-finance-demo:0.2.0"', manifest)
+            self.assertIn(
+                'image: "validmind/atryum-finance-demo:0.2.0"\n          imagePullPolicy: IfNotPresent',
+                manifest,
+            )
             self.assertNotIn("kind: Route\n", manifest)
             self.assertIn(f'gatewayClassName: "{name}"', manifest)
             host = f"http://test-mcp-{name}.demo.svc.cluster.local"
@@ -67,7 +70,18 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("name: DEMO_MCP_BASE", direct)
         self.assertNotIn("name: MCP_GATEWAY_URL", direct)
         self.assertNotIn("kind: Gateway", direct)
+        self.assertNotIn("kind: Route\n", direct)
+
+    def test_route_opt_ins(self):
+        flags = ["--set", "demo.route.enabled=true,atryum.route.enabled=true"]
+        gateway = self.render(*flags)
+        self.assertEqual(gateway.count("kind: Route\n"), 1)
+        self.assertIn("kind: Route\nmetadata:\n  name: test-demos\n", gateway)
+
+        direct = self.render(*flags, "--set", "mcpGateway.enabled=false")
         self.assertEqual(direct.count("kind: Route\n"), 2)
+        self.assertIn("kind: Route\nmetadata:\n  name: test-demos\n", direct)
+        self.assertIn("kind: Route\nmetadata:\n  name: test-atryum\n", direct)
 
     def test_class_selection(self):
         # Supply the list returned by lookup without requiring a live cluster.

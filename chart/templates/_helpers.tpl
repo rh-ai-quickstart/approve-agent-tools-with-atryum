@@ -18,7 +18,7 @@
       {{- end -}}
     {{- end -}}
     {{- if and (not $name) .Release.IsUpgrade -}}
-      {{- /* gatewayClassName is immutable. Reuse the installed class on upgrades. */ -}}
+      {{- /* Reuse the installed class to keep the Gateway Service hostname stable. */ -}}
       {{- with lookup "gateway.networking.k8s.io/v1" "Gateway" .Release.Namespace (include "quickstart.gateway" .) -}}
         {{- $name = .spec.gatewayClassName -}}
       {{- end -}}
@@ -131,10 +131,8 @@ the two get different passwords and Atryum can never authenticate.
 {{- if and .Values.atryum.route.enabled (not .Values.mcpGateway.enabled) -}}true{{- end -}}
 {{- end -}}
 
-{{/* Default the demo Route by deployment mode. Honor explicit true or false. */}}
 {{- define "quickstart.demoRouteEnabled" -}}
-{{- $enabled := .Values.demo.route.enabled -}}
-{{- if or $enabled (and (kindIs "invalid" $enabled) (not .Values.mcpGateway.enabled)) -}}true{{- end -}}
+{{- if .Values.demo.route.enabled -}}true{{- end -}}
 {{- end -}}
 
 {{/* Atryum's public base URL: explicit value > computed route host > in-cluster service. */}}
